@@ -137,8 +137,8 @@ finaliseCap_ret_t finaliseCap(cap_t cap, bool_t final, bool_t exposed)
 #ifdef CONFIG_KERNEL_MCS
         if (final) {
             reply_t *reply = REPLY_PTR(cap_reply_cap_get_capReplyPtr(cap));
-            if (reply && reply->replyTCB) {
-                tcb_t *tcb = reply->replyTCB;
+            if (reply && reply_get_tcb(reply)) {
+                tcb_t *tcb = reply_get_tcb(reply);
                 switch (thread_state_get_tsType(tcb->tcbState)) {
                 case ThreadState_BlockedOnReply:
 #ifdef ENABLE_SMP_SUPPORT
@@ -834,11 +834,11 @@ exception_t performInvocation_Notification(notification_t *ntfn, word_t badge)
 exception_t performInvocation_Reply(tcb_t *thread, reply_t *reply, bool_t canGrant)
 {
 #ifdef ENABLE_SMP_SUPPORT
-    if (!reply_can_remove_smp(reply, reply->replyTCB)) {
+    if (!reply_can_remove_smp(reply, reply_get_tcb(reply))) {
         return EXCEPTION_PREEMPTED;
     }
 #endif
-    doReplyTransfer(thread, reply, canGrant);
+    doReplyTransfer(thread, reply, canGrant && reply_tcb_get_replyCanGrant(reply->replyTCB));
     return EXCEPTION_NONE;
 }
 #else
