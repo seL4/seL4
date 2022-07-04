@@ -51,6 +51,12 @@ block reply_cap {
     padding                 word_size - 5 - 1
 }
 
+-- The TCB pointer in a reply object plus the grant right of the reply object.
+block reply_tcb(replyTCBPtr, replyCanGrant) {
+    field_ptr(1) replyTCBPtr  word_size - 1
+    field replyCanGrant       1
+}
+
 #else
 block reply_cap(capReplyCanGrant, capReplyMaster, capTCBPtr, capType) {
     field capTCBPtr         64

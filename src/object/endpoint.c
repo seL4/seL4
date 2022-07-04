@@ -148,7 +148,7 @@ void receiveIPC(tcb_t *thread, cap_t cap, bool_t isBlocking)
     reply_t *replyPtr = NULL;
     if (cap_get_capType(replyCap) == cap_reply_cap) {
         replyPtr = REPLY_PTR(cap_reply_cap_get_capReplyPtr(replyCap));
-        tcb_t *reply_tcb = replyPtr->replyTCB;
+        tcb_t *reply_tcb = reply_get_tcb(replyPtr);
         if (unlikely(reply_tcb != NULL && reply_tcb != thread)) {
             userError("Reply object already has unexecuted reply!");
             cancelIPC(reply_tcb);
@@ -190,7 +190,7 @@ void receiveIPC(tcb_t *thread, cap_t cap, bool_t isBlocking)
                 scheduleTCB(thread);
 #ifdef CONFIG_KERNEL_MCS
                 if (replyPtr) {
-                    replyPtr->replyTCB = thread;
+                    replyPtr->replyTCB = reply_tcb_new(TCB_REF(thread), cap_endpoint_cap_get_capCanGrant(cap));
                 }
 #endif
 
@@ -269,6 +269,7 @@ void receiveIPC(tcb_t *thread, cap_t cap, bool_t isBlocking)
                 if ((canGrant || canGrantReply) && replyPtr != NULL) {
                     bool_t canDonate = sender->tcbSchedContext != NULL
                                        && seL4_Fault_get_seL4_FaultType(sender->tcbFault) != seL4_Fault_Timeout;
+                    reply_tcb_ptr_set_replyCanGrant(&replyPtr->replyTCB, cap_endpoint_cap_get_capCanGrant(cap));
                     reply_link_caller(sender, thread, replyPtr, canDonate);
                 } else {
                     setThreadState(sender, ThreadState_Inactive);
