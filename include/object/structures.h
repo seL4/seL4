@@ -396,8 +396,8 @@ struct reply {
      * the receiver's endpoint cap when the receiver called receiveIPC with a capability to this
      * reply. This is the case whether replyTCBPtr indicates the receiver waiting for a caller, or
      * a caller waiting for a reply. The value of replyCanGrant is undefined when replyTCBPtr is
-     * NULL. In order to grant through a reply, the replier must have both a grant right on the
-     * reply cap, and a grant right on the endpoint cap used to receive the call. */
+     * NULL. In order to grant through a reply, the replier must have had a grant right on the
+     * endpoint cap used to receive the call. */
     reply_tcb_t replyTCB;
 
     /* A scheduling context, if this reply object is the head of the call chain
