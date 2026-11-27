@@ -154,6 +154,7 @@ exception_t decodeARMSIDInvocation(word_t label, word_t length, cptr_t cptr,
         status = ensureEmptySlot(cbAssignSlot);
         if (status != EXCEPTION_NONE) {
             userError("ARMSIDBindCB: The SID is already bound with a context bank.");
+            current_syscall_error.type = seL4_IllegalOperation;
             return status;
         }
         index = smmu_sid_get_index(sid, true);
