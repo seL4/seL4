@@ -36,7 +36,7 @@ void arch_handleRemoteCall(IpiRemoteCall_t call, word_t arg0, word_t arg1, word_
         break;
 #ifdef CONFIG_ARM_GIC_V3_SUPPORT
     case IpiRemoteCall_DeactivatePrivateInterrupt:
-        deactivateInterrupt(IDX_TO_IRQT(arg1));
+        deactivateInterrupt(IDX_TO_IRQT(arg0));
         break;
 #endif
 #if defined CONFIG_ARM_HYPERVISOR_SUPPORT && defined ENABLE_SMP_SUPPORT
