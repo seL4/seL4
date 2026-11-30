@@ -6,7 +6,6 @@
 
 from typing import List, Set, Tuple
 
-import hardware
 from hardware.config import Config
 from hardware.device import WrappedNode
 from hardware.fdt import FdtParser
@@ -112,16 +111,14 @@ def get_physical_memory(tree: FdtParser, config: Config) -> Tuple[List[Region], 
 def get_addrspace_exclude(regions: List[Region], config: Config):
     ''' Returns a list of regions that represents the inverse of the given region list. '''
     ret = set()
-    # We can't create untypeds that exceed the addrspace_max, so we round down to the smallest
-    # untyped size alignment so that the kernel will be able to turn the entire range into untypeds.
-    as_max = hardware.utils.align_down(config.addrspace_max,
-                                       config.get_smallest_kernel_object_alignment())
-    ret.add(Region(0, as_max))
+    ret.add(Region(0, config.addrspace_max))
 
     for reg in regions:
         if type(reg) == KernelRegionGroup:
             if reg.user_ok:
                 continue
+            # For kernel regions, take what is being reserved, not what is being mapped
+            reg = reg.get_reserved()
         new_ret = set()
         for el in ret:
             new_ret.update(el.reserve(reg))

@@ -9,8 +9,8 @@
 ## Implementation Correctness
 
 The following seL4 architectures have platforms with a C-level functional
-correctness proof. Proof support for further platforms for RISC-V is on
-the roadmap and expected in 2026.
+correctness proof. For the current seL4 release, these are all 64-bit platforms
+seL4 support, as well as all 32-bit Arm platforms that seL4 supports.
 
 - AArch32: Armv7-a with and without hypervisor extensions, no SMMU, no FPU, with
   fast path
@@ -18,10 +18,8 @@ the roadmap and expected in 2026.
     - `sabre`
     - `am335x`
     - `bcm2837`
-    - `exynos4`
     - `exynos5410`
     - `exynos5422`
-    - `hikey`
     - `imx8mm`
     - `omap3`
     - `tk1`
@@ -32,7 +30,7 @@ the roadmap and expected in 2026.
   - Platforms:
     - `tx2`
     - `bcm2711`
-    - `hikey`
+    - `bcm2712`
     - `imx8mm`
     - `imx8mq`
     - `imx93`
@@ -40,19 +38,31 @@ the roadmap and expected in 2026.
     - `odroidc2`
     - `odroidc4`
     - `rockpro64`
+    - `stm32mp2`
     - `tqma`
     - `tx1`
     - `ultra96v2`
     - `zynqmp`
 - RISC-V: 64-bit only, no FPU, no fast path
-  - Platforms: `hifive`
+  - Platforms:
+    - `hifive`
+    - `ariane`
+    - `bananapi-f3`
+    - `cheshire`
+    - `hifive-p550`
+    - `polarfire`
+    - `rocketchip`
+    - `star64`
 - x64: without VT-x and VT-d, with FPU, no fast path
   - Platforms: `pc99`
+- RISC-V MCS: 64-bit only, no FPU, no fast path, MCS configuration
+  - Platforms: `hifive`
 
 This proof covers the functional behaviour of the C code of the kernel. It does
 not cover machine code, compiler, linker, boot code, cache or TLB management.
-The compiler and linker can be removed from this list by additionally running the
-binary verification tool chain for seL4 for AArch32 or RISC-V.
+The compiler and linker can be removed from this list by additionally running
+the binary verification tool chain for seL4 for AArch32 or RISC-V. See the
+[verification assumptions] page for more details.
 
 Overall, the functional correctness proof shows that the seL4 C code implements
 the formal [abstract API specification][ASpec] of seL4 and is free from standard
@@ -107,10 +117,9 @@ avoided by careful system configuration if low latency is required.
 ## MCS
 
 The MCS configuration of the kernel addresses many of these real-time problems
-and provides principled access control for execution time, but its formal
-verification is currently still in progress. For RISC-V, design-level proofs
-have completed, and C-level proofs are in progress. Similar proofs for AArch64
-are planned.
+and provides principled access control for execution time. For RISC-V, a proof
+of functional correctness from abstract specification to C level has been
+completed. Functional correctness proofs for MCS on AArch64 are in progress.
 
 The MCS configuration is supported by the seL4 foundation and should generally
 be stable, with small API changes to be expected while verification is ongoing
@@ -189,6 +198,48 @@ unmap operation for a mapping slot that now points to another frame, but cannot
 distinguish a cap with correct mapping information for the old VSpace from a cap
 with correct mapping information for the new VSpace.
 
+## Devices, DMA, and Device-Untypeds
+
+At startup the kernel passes device-untyped capabilities to the initial
+user-level task. These capabilities cover regions for memory-mapped IO for
+devices, including DMA capable devices.
+
+This is intentional, because in seL4 device drivers run at user level and
+therefore need access to these devices. Some devices, especially DMA-capable
+devices like networking or graphics devices but also smaller devices like the
+x86 HPET (High Precision Event Timer), can bypass kernel protection mechanisms,
+for instance by writing to memory directly, by causing system errors, or by
+producing excessive interrupts.
+
+The proofs mentioned above assume that these behaviours do not occur, that is,
+that no device causes unrecoverable system errors and that no device writes to
+memory the kernel interacts with, or to memory that user space depends on
+for anything other than input.
+
+This means drivers handling such devices must be trusted to configure them
+safely, and it is the responsibility of the initial user-level task to only hand
+out capabilities for such devices to sufficiently trusted driver components.
+
+Where available, the IOMMU (x64) or SMMU (Arm) may be used to restrict where
+DMA-capable devices can write, but note that IOMMU/SMMU is not supported by
+verified configurations in seL4 yet. For static systems, on hardware where
+IOMMU/SMMU support is not currently available in seL4, it may also be possible
+to configure the IOMMU/SMMU before seL4 runs and restrict DMA that way.
+
+## Register Sets
+
+One of the seL4 verification assumptions is that the hardware does not contain
+more registers than are captured by the formal model and seL4 code.
+A register unknown to the code and formal model will usually mean it is not
+saved during a context switch or otherwise protected.
+In particular, hypervisor configurations have large sets of system registers
+which often grow with new architecture revisions, e.g. Armv8.3 vs Armv8.1.
+
+Confidence in the completeness of these register set assumptions varies across
+the architectures seL4 supports, with more mature architectures having
+experienced the largest amount of validation. A deeper survey of AArch64,
+the architecture that currently sees the most change is in progress.
+
 ## Intel VT-d (IOMMU)
 
 ### Support
@@ -256,3 +307,5 @@ at crossing protection boundaries.
 [Zenbleed]: https://lock.cmpxchg8b.com/zenbleed.html
 [Inception]: https://comsec.ethz.ch/research/microarch/inception/
 [MSI remap]: http://theinvisiblethings.blogspot.com/2011/05/following-white-rabbit-software-attacks.html
+
+[verification assumptions]: https://sel4.systems/Verification/assumptions.html

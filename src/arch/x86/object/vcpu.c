@@ -21,11 +21,7 @@
 #include <util.h>
 #include <sel4/arch/vmenter.h>
 
-#define VMX_EXIT_QUAL_TYPE_MOV_CR 0
-#define VMX_EXIT_QUAL_TYPE_CLTS 2
-#define VMX_EXIT_QUAL_TYPE_LMSW 3
-
-#define VMXON_REGION_SIZE 4096
+#define VMX_CR0_KERNEL_OWNED_BITS (CR0_CD | CR0_NW | CR0_RESERVED_BITS)
 
 const vcpu_gp_register_t crExitRegs[] = {
     VCPU_EAX, VCPU_ECX, VCPU_EDX, VCPU_EBX, VCPU_ESP, VCPU_EBP, VCPU_ESI, VCPU_EDI,
@@ -47,14 +43,9 @@ typedef struct msr_bitmaps {
     msr_bitmap_t high_msr_write;
 } msr_bitmaps_t;
 
-static struct PACKED {
-    uint32_t revision;
-    char data[VMXON_REGION_SIZE - sizeof(uint32_t)];
-} vmxon_region ALIGN(VMXON_REGION_SIZE);
-
 static msr_bitmaps_t msr_bitmap_region ALIGN(BIT(seL4_PageBits));
 
-static char null_ept_space[seL4_PageBits] ALIGN(BIT(seL4_PageBits));
+static char null_ept_space[BIT(seL4_PageBits)] ALIGN(BIT(seL4_PageBits));
 
 /* Cached value of the hardware defined vmcs revision */
 static uint32_t vmcs_revision;
@@ -87,6 +78,8 @@ static bool_t vmx_feature_ack_on_exit;
 
 static vcpu_t *x86KSVPIDTable[VPID_LAST + 1];
 static vpid_t x86KSNextVPID = VPID_FIRST;
+
+static void releaseVPID(vpid_t vpid);
 
 static inline bool_t vmxon(paddr_t vmxon_region)
 {
@@ -455,8 +448,25 @@ void vcpu_init(vcpu_t *vcpu)
     memcpy(vcpu->vmcs, &vmcs_revision, 4);
 
     vcpu->cr0 = cr0_high & cr0_low;
+    /*
+     * Do not let the guest disable caching core-wide by setting CR0.CD and CR0.NW.
+     * The reserved bits 28:19, 17 and 15:6 are also set in case future CPUs unreserve them.
+     * This is important as these bits are not context switched by hardware.
+     * See section 29.3.2.1 "Loading Guest Control Registers, Debug Registers, and MSRs",
+     * and 30.5.1 "Loading Host Control Registers, Debug Registers, MSRs" of the Intel SDM
+     * for more details.
+     *
+     * CR0.ET is not owned, so guest reads of ET come from the physical CR0 rather than the
+     * read shadow. VM entry and exit both leave ET unchanged (sections 29.3.2.1 and 30.5.1),
+     * and section 2.5 "Control Registers" says ET is hardcoded to 1 on P6 family and later
+     * processors, so the guest always reads 1.
+     */
+    vcpu->cr0_mask = VMX_CR0_KERNEL_OWNED_BITS;
+    /* Guest reads of owned bits return the read shadow. Initialise it to 0, which is the
+     * hardware value of the reserved bits. The CPU ignores attempts to set them with
+     * MOV to CR0, so they always read as 0 (see the footnote 2 in section 29.3.2.1).
+     */
     vcpu->cr0_shadow = 0;
-    vcpu->cr0_mask = 0;
     vcpu->exception_bitmap = 0;
     vcpu->vpid = VPID_INVALID;
 #ifdef ENABLE_SMP_SUPPORT
@@ -519,6 +529,8 @@ void vcpu_init(vcpu_t *vcpu)
 
     vmwrite(VMX_CONTROL_MSR_ADDRESS, (word_t)kpptr_to_paddr(&msr_bitmap_region));
     vmwrite(VMX_GUEST_CR0, vcpu->cr0);
+    vmwrite(VMX_CONTROL_CR0_MASK, vcpu->cr0_mask);
+    vmwrite(VMX_CONTROL_CR0_READ_SHADOW, vcpu->cr0_shadow);
     vmwrite(VMX_GUEST_CR4, cr4_high & cr4_low);
 
     vmwrite(VMX_GUEST_VMCS_LINK_POINTER, ~(word_t)0);
@@ -553,6 +565,9 @@ void vcpu_finalise(vcpu_t *vcpu)
     }
     if (vcpu->vcpuTCB) {
         dissociateVcpuTcb(vcpu->vcpuTCB, vcpu);
+    }
+    if (vcpu->vpid != VPID_INVALID) {
+        releaseVPID(vcpu->vpid);
     }
 }
 
@@ -666,6 +681,9 @@ static exception_t invokeReadMSR(vcpu_t *vcpu, word_t field, word_t *buffer)
     case IA32_FMASK_MSR:
         value = vcpu->syscall_registers[VCPU_SYSCALL_MASK];
         break;
+    case IA32_VMX_MISC_MSR:
+        value = x86_rdmsr(field);
+        break;
     }
 
     setMR(thread, buffer, 0, value);
@@ -688,6 +706,7 @@ static exception_t decodeVCPUReadMSR(cap_t cap, word_t length, word_t *buffer)
     case IA32_STAR_MSR:
     case IA32_CSTAR_MSR:
     case IA32_FMASK_MSR:
+    case IA32_VMX_MISC_MSR:
         break;
     default:
         userError("VCPU ReadMSR: Invalid field %lx.", (long)field);
@@ -885,7 +904,6 @@ static exception_t decodeWriteVMCS(cap_t cap, word_t length, bool_t call, word_t
     case VMX_GUEST_PENDING_DEBUG_EXCEPTIONS:
     case VMX_GUEST_SYSENTER_ESP:
     case VMX_GUEST_SYSENTER_EIP:
-    case VMX_CONTROL_CR0_MASK:
     case VMX_CONTROL_CR4_MASK:
     case VMX_CONTROL_CR0_READ_SHADOW:
     case VMX_CONTROL_CR4_READ_SHADOW:
@@ -893,6 +911,10 @@ static exception_t decodeWriteVMCS(cap_t cap, word_t length, bool_t call, word_t
     case VMX_CONTROL_EXCEPTION_BITMAP:
     case VMX_CONTROL_ENTRY_INTERRUPTION_INFO:
     case VMX_CONTROL_ENTRY_EXCEPTION_ERROR_CODE:
+        break;
+    case VMX_CONTROL_CR0_MASK:
+        /* CD, NW and reserved bits are always kernel-owned, see vcpu_init() */
+        value |= VMX_CR0_KERNEL_OWNED_BITS;
         break;
     case VMX_CONTROL_PIN_EXECUTION_CONTROLS:
         value = applyFixedBits(value, pin_control_high, pin_control_low);
@@ -1213,13 +1235,14 @@ BOOT_CODE bool_t vtx_init(void)
     }
     write_cr4(read_cr4() | CR4_VMXE);
     /* we are required to set the VMCS region in the VMXON region */
-    vmxon_region.revision = vmcs_revision;
+    struct vmxon_region *vmxon_kptr = &ARCH_NODE_STATE(x86KSVMXOnRegion);
+    vmxon_kptr->revision = vmcs_revision;
     /* Before calling vmxon, we must check that CR0 and CR4 are not set to values
      * that are unsupported by vt-x */
     if (!vtx_check_fixed_values(read_cr0(), read_cr4())) {
         return false;
     }
-    if (vmxon(kpptr_to_paddr(&vmxon_region))) {
+    if (vmxon(kpptr_to_paddr(vmxon_kptr))) {
         printf("vt-x: vmxon failure\n");
         return false;
     }
@@ -1325,16 +1348,19 @@ exception_t handleVmexit(void)
     /* the basic exit reason is the bottom 16 bits of the exit reason field */
     reason = vmread(VMX_DATA_EXIT_REASON) & MASK(16);
     if (reason == EXTERNAL_INTERRUPT) {
+        NODE_LOCK_IRQ;
         if (vmx_feature_ack_on_exit) {
-            interrupt = vmread(VMX_DATA_EXIT_INTERRUPT_INFO);
-            ARCH_NODE_STATE(x86KScurInterrupt) = interrupt & 0xff;
-            NODE_LOCK_IRQ_IF(interrupt != int_remote_call_ipi);
+            interrupt = vmread(VMX_DATA_EXIT_INTERRUPT_INFO) & 0xff;
+            ARCH_NODE_STATE(x86KScurInterrupt) = interrupt;
             handleInterruptEntry();
         } else {
             /* poll for the pending irq. We will then handle it once we return back
              * up to restore_user_context */
             receivePendingIRQ();
         }
+#ifdef ENABLE_SMP_SUPPORT
+        VMCheckBoundNotification(NODE_STATE(ksCurThread));
+#endif
         return EXCEPTION_NONE;
     }
 
@@ -1488,6 +1514,16 @@ static void invalidateVPID(vpid_t vpid)
     }
 }
 
+/** Disassociate a VPID from its VCPU */
+static void releaseVPID(vpid_t vpid)
+{
+    vcpu_t *vcpu = x86KSVPIDTable[vpid];
+
+    invalidateVPID(vpid);
+    vcpu->vpid = VPID_INVALID;
+    x86KSVPIDTable[vpid] = NULL;
+}
+
 static vpid_t findFreeVPID(void)
 {
     vpid_t vpid;
@@ -1500,12 +1536,9 @@ static vpid_t findFreeVPID(void)
         vpid = nextVPID(vpid);
     } while (vpid != x86KSNextVPID);
 
-    /* Forcively take the next VPID */
+    /* Forcibly take the next VPID */
     vpid = x86KSNextVPID;
-    invalidateVPID(vpid);
-
-    x86KSVPIDTable[vpid]->vpid = VPID_INVALID;
-    x86KSVPIDTable[vpid] = NULL;
+    releaseVPID(vpid);
 
     x86KSNextVPID = nextVPID(x86KSNextVPID);
     return vpid;

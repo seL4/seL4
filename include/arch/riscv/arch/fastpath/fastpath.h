@@ -15,6 +15,7 @@
 #include <api/types.h>
 #include <smp/lock.h>
 #include <arch/machine/hardware.h>
+#include <arch/model/statedata.h>
 #include <machine/fpu.h>
 
 void slowpath(syscall_t syscall)
@@ -71,6 +72,16 @@ static inline bool_t isValidVTableRoot_fp(cap_t vspace_root_cap)
            cap_page_table_cap_get_capPTIsMapped(vspace_root_cap);
 }
 
+/* Fastpath version of findVSpaceForASID(). Returns NULL if the ASID does not resolve. */
+static inline pte_t *findVSpaceForASID_fp(asid_t asid)
+{
+    asid_pool_t *poolPtr = riscvKSASIDTable[ASID_HIGH(asid)];
+    if (unlikely(!poolPtr)) {
+        return NULL;
+    }
+    return poolPtr->array[ASID_LOW(asid)];
+}
+
 /* This is an accelerated check that msgLength, which appears
    in the bottom of the msgInfo word, is <= 4 and that msgExtraCaps
    which appears above it is zero. We are assuming that n_msgRegisters == 4
@@ -118,7 +129,7 @@ static inline void NORETURN FORCE_INLINE fastpath_restore(word_t badge, word_t m
     set_tcb_fs_state(cur_thread, isFpuEnable());
 #endif
 
-    NODE_UNLOCK_IF_HELD;
+    NODE_UNLOCK;
 
     register word_t badge_reg asm("a0") = badge;
     register word_t msgInfo_reg asm("a1") = msgInfo;

@@ -7,7 +7,6 @@
 #pragma once
 
 #include <config.h>
-#include <arch/machine/debug_conf.h>
 
 /* CurrentEL register */
 #define PEXPL1                  (1 << 2)
@@ -44,9 +43,19 @@
 /* ID_AA64PFR0_EL1 register */
 #define ID_AA64PFR0_EL1_FP      16     // HWCap for Floating Point
 #define ID_AA64PFR0_EL1_ASIMD   20     // HWCap for Advanced SIMD
+#define ID_AA64PFR0_EL1_RAS     28     // RAS extension
 
 /* CPACR_EL1 register */
 #define CPACR_EL1_FPEN          20     // FP registers access
+
+/* CPTR_EL2 register, layout for HCR_EL2.E2H == 0 */
+#define CPTR_EL2_TCPAC          31     // Trap EL1 accesses to CPACR_EL1
+#define CPTR_EL2_TAM            30     // Trap activity monitor accesses (FEAT_AMUv1)
+#define CPTR_EL2_TTA            20     // Trap trace register accesses
+#define CPTR_EL2_TSM            12     // Trap SME accesses, RES1 without FEAT_SME
+#define CPTR_EL2_TFP            10     // Trap FP and Advanced SIMD accesses
+#define CPTR_EL2_TZ             8      // Trap SVE accesses, RES1 without FEAT_SVE
+#define CPTR_EL2_RES1           (BIT(13) | BIT(CPTR_EL2_TSM) | BIT(9) | BIT(CPTR_EL2_TZ) | 0xff)
 
 /*
  * We cannot allow async aborts in the verified kernel, but they are useful
@@ -237,7 +246,7 @@ extern const register_t msgRegisters[];
 extern const register_t frameRegisters[];
 extern const register_t gpRegisters[];
 
-#ifdef ARM_BASE_CP14_SAVE_AND_RESTORE
+#ifdef CONFIG_HARDWARE_DEBUG_API
 typedef struct debug_register_pair {
     word_t cr, vr;
 } debug_register_pair_t;
@@ -250,7 +259,7 @@ typedef struct user_breakpoint_state {
     word_t n_instructions;
     bool_t single_step_enabled;
 } user_breakpoint_state_t;
-#endif /* ARM_BASE_CP14_SAVE_AND_RESTORE */
+#endif /* CONFIG_HARDWARE_DEBUG_API */
 
 #ifdef CONFIG_HAVE_FPU
 typedef struct user_fpu_state {
@@ -271,9 +280,9 @@ struct user_context {
     word_t _padding;
     user_fpu_state_t fpuState;
 #endif /* CONFIG_HAVE_FPU */
-#ifdef ARM_BASE_CP14_SAVE_AND_RESTORE
+#ifdef CONFIG_HARDWARE_DEBUG_API
     user_breakpoint_state_t breakpointState;
-#endif /* ARM_BASE_CP14_SAVE_AND_RESTORE */
+#endif /* CONFIG_HARDWARE_DEBUG_API */
 };
 typedef struct user_context user_context_t;
 
@@ -286,14 +295,14 @@ unverified_compile_assert(vregs_are_16_bytes_aligned,
                           OFFSETOF(user_context_t, fpuState) % 16 == 0)
 #endif
 
-#ifdef ARM_BASE_CP14_SAVE_AND_RESTORE
+#ifdef CONFIG_HARDWARE_DEBUG_API
 void Arch_initBreakpointContext(user_context_t *context);
 #endif
 
 static inline void Arch_initContext(user_context_t *context)
 {
     context->registers[SPSR_EL1] = PSTATE_USER;
-#ifdef ARM_BASE_CP14_SAVE_AND_RESTORE
+#ifdef CONFIG_HARDWARE_DEBUG_API
     Arch_initBreakpointContext(context);
 #endif
 }

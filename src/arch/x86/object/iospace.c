@@ -132,7 +132,9 @@ void unmapVTDContextEntry(cap_t cap)
                false
            );
 
+    /* Removal of a context-table entry */
     flushCacheRange(cte, VTD_CTE_SIZE_BITS);
+    invalidate_context_cache();
     invalidate_iotlb();
     setThreadState(NODE_STATE(ksCurThread), ThreadState_Restart);
     return;
@@ -140,9 +142,13 @@ void unmapVTDContextEntry(cap_t cap)
 
 static exception_t performX86IOPTInvocationUnmap(cap_t cap, cte_t *ctSlot)
 {
-    deleteIOPageTable(cap);
-    cap = cap_io_page_table_cap_set_capIOPTIsMapped(cap, 0);
-    ctSlot->cap = cap;
+    if (cap_io_page_table_cap_get_capIOPTIsMapped(cap)) {
+        vtd_pte_t *pt = VTD_PTE_PTR(cap_io_page_table_cap_get_capIOPTBasePtr(cap));
+        deleteIOPageTable(cap);
+        clearMemory(pt, cap_get_capSizeBits(cap));
+        flushCacheRange((void *)pt, cap_get_capSizeBits(cap));
+    }
+    cap_io_page_table_cap_ptr_set_capIOPTIsMapped(&(ctSlot->cap), 0);
 
     return EXCEPTION_NONE;
 }
@@ -183,7 +189,11 @@ exception_t decodeX86IOPTInvocation(
     vtd_pte_t *vtd_pte;
 
     if (invLabel == X86IOPageTableUnmap) {
-
+        if (!isFinalCapability(slot)) {
+            userError("X86IOPageTableUnmap: Cannot unmap if more than one cap exists.");
+            current_syscall_error.type = seL4_RevokeFirst;
+            return EXCEPTION_SYSCALL_ERROR;
+        }
         setThreadState(NODE_STATE(ksCurThread), ThreadState_Restart);
         return performX86IOPTInvocationUnmap(cap, slot);
     }
@@ -426,7 +436,10 @@ void deleteIOPageTable(cap_t io_pt_cap)
                                     0,      /* Translation Type   */
                                     0       /* Present            */
                                 );
+            /* Removal of a context-table entry */
             flushCacheRange(vtd_context_slot, VTD_CTE_SIZE_BITS);
+            invalidate_context_cache();
+            /* IOTLB is invalidated later */
         } else {
             io_address = cap_io_page_table_cap_get_capIOPTMappedAddress(io_pt_cap);
             lu_ret = lookupIOPTSlot_resolve_levels(vtd_pte, io_address >> PAGE_BITS, level - 1, level - 1);
@@ -444,7 +457,9 @@ void deleteIOPageTable(cap_t io_pt_cap)
                                    0,  /* Read Permission  */
                                    0   /* Write Permission */
                                );
+            /* Removal of a Second-stage page-table entry */
             flushCacheRange(lu_ret.ioptSlot, VTD_PTE_SIZE_BITS);
+            /* IOTLB is invalidated later */
         }
         invalidate_iotlb();
     }
@@ -482,6 +497,7 @@ void unmapIOPage(cap_t cap)
                            0   /* Write Permission */
                        );
 
+    /* Removal of a Second-stage page-table entry */
     flushCacheRange(lu_ret.ioptSlot, VTD_PTE_SIZE_BITS);
     invalidate_iotlb();
 }

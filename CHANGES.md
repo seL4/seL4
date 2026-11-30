@@ -1,4 +1,7 @@
-<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
+<!--
+  Copyright 2020 Data61, CSIRO (ABN 41 687 119 230)
+  SPDX-License-Identifier: CC-BY-SA-4.0
+-->
 
 # Revision History for seL4
 
@@ -25,13 +28,491 @@ description indicates whether it is SOURCE-COMPATIBLE, BINARY-COMPATIBLE, or BRE
 
 ### Changes
 
-* Runtime domain schedule configuration.
-  See [RFC-20](https://sel4.github.io/rfcs/implemented/0200-domain-schedules.html).
+### Platforms
+
+#### X86
+
+- x64: clear CR0.CD and CR0.NW when enabling paging so caches are enabled on all cores, rather than relying on
+  firmware or the AP trampoline to leave them clear.
+- VT-x: always intercept guest writes to CR0.CD, CR0.NW and the reserved CR0 bits.
 
 ### Upgrade Notes
 
-If using domains, replace your custom schedule with initialisation code in user space.
-With MCS, the domain duration is now configured in timer ticks instead of microseconds.
+- x86 VT-x: CR0.CD, CR0.NW and the reserved CR0 bits (28:19, 17 and 15:6) are now always set in the CR0 guest/host
+  mask, and reading back `VMX_CONTROL_CR0_MASK` returns them set. A guest that tries to change any of these bits now
+  causes a control-register-access VM exit even if the VMM did not set them in the mask, and guest reads of these bits
+  return the CR0 read shadow.
+
+---
+
+## 17.0.0 2026-10-30: BREAKING
+
+### Security-relevant Changes
+
+As in previous releases, some of these security relevant changes affect verified configurations. In all of these cases,
+the issue is outside the scope of what the proofs guarantee. See the list of [verification assumptions] for what that
+scope includes. All issues we are currently aware of that affect verification assumptions have been fixed.
+
+[verification assumptions]: https://sel4.systems/Verification/assumptions.html
+
+* Fixed a kernel halt on Arm with hypervisor support that can be triggered by guest VMs, because EL1 debug registers
+  were not trapped or context switched. All EL1 debug register accesses now trap.
+  * Affected configurations: AArch64 and AArch32 with hypervisor support, including verified configurations.
+  * Affected versions: all previous versions
+  * Exploitability: any guest VM
+  * Severity: Critical. This crashes the system.
+
+* Fixed a kernel crash on x86 that can be triggered by any thread: the kernel kept running with user-controlled flags
+  after kernel entry. With `NT` set before a system call, the system triple-faulted on return to user level. `DF` was
+  not cleared on system call, interrupt and exception entry, although compiled kernel code assumes it is clear. The
+  kernel now clears all user-controllable flags on entry.
+  * Affected configurations: x86_64 and ia32, including verified configurations.
+  * Affected versions: all previous versions
+  * Exploitability: any thread, no capabilities required.
+  * Severity: Critical. This crashes the system.
+
+* Fixed VT-x on SMP and with multiple VMs per core: host GS/FS bases were not restored after VM exit, which crashed
+  SMP kernels and corrupted guest FPU state; all cores shared one VMXON region, causing unpredictable behaviour.
+  * Affected configurations: x86 with VT-x (unverified).
+  * Affected versions: 16.0.0 (GS/FS bases); all previous versions (VMXON region)
+  * Exploitability: triggered by normal VM operation.
+  * Severity: High. Kernel crash on SMP, guest state corruption.
+
+* Fixed missing trapping and context switching of system registers on AArch64 with hypervisor support, which formed
+  storage channels and interference paths between VMs, native threads and the kernel: PMU (Performance Measurement
+  Unit), `VDISR_EL2`, `CSSELR_EL1`, RAS error records, implementation-defined registers (`TIDCP`, and `ACTLR` with VCPU
+  access removed), LORegion and ID group 5 registers, SVE, SME, trace and activity monitor registers (`CPTR_EL2` is now
+  set at boot), GICv3 group 0 registers (`ICH_AP0R0_EL2` let a guest block interrupts for later VMs), and `TCR_EL1` for
+  native threads.
+  * Affected configurations: AArch64 with hypervisor support, including verified configurations. Some registers exist
+    only on cores with the corresponding feature (RAS, SVE, GICv3).
+  * Affected versions: all previous versions
+  * Exploitability: guest VM, no capabilities required.
+  * Severity: High, depending on threat model. Opens storage channels and guests can affect some system registers
+    visible to other VMs and native threads.
+
+* Fixed the same class of issues on AArch32 with hypervisor support: PMU, `CPACR` (a guest could disable the FPU for
+  native threads), `FPEXC`, upper halves of `TTBR0`/`TTBR1` (LPAE), `CSSELR`, `VDISR`, implementation-defined (including
+  `ACTLR`), RAS and set/way cache registers (`TIDCP`, `TACR`, `SWIO`, `TERR`, `TRVM`), and `HCPTR` is now set at boot.
+  The kernel also restored only part of `SPSR` (GE, IT, E, A bits leaked between threads).
+  * Affected configurations: AArch32 with hypervisor support, including verified configurations.
+  * Affected versions: all previous versions
+  * Exploitability: guest VM, no capabilities required; native thread for `SPSR`.
+  * Severity: High, depending on threat model. Opens storage channels and guests can affect some system registers
+    visible to other VMs and native threads.
+
+* Fixed kernel halts from unsanitised register values: `TCB_SetTLSBase` accepted non-canonical addresses on x86_64, and
+  `TCB_CopyRegisters` could copy VCPU-only register state to native threads on Arm hyp.
+  * Affected configurations: x86_64 (`TCB_SetTLSBase`) and Arm with hypervisor support (`TCB_CopyRegisters`), including
+    verified configurations.
+  * Affected versions: all previous versions
+  * Exploitability: a thread with a TCB capability for `TCB_SetTLSBase`; a thread with TCB capabilities to both a VCPU
+    thread and a native thread for `TCB_CopyRegisters`. Standard Microkit systems do not provide these capabilities.
+  * Severity: High. This crashes the system, but exploitability is constrained by capabilities.
+
+* Fixed a storage channel on AArch32: the user-writable ThumbEE register `TEEHBR` was neither trapped nor
+  context-switched.
+  * Affected configurations: AArch32 on cores with ThumbEE (e.g. Cortex-A8, A9, A15), with and without hypervisor
+    support, including verified configurations.
+  * Affected versions: all previous versions
+  * Exploitability: any thread, no capabilities required.
+  * Severity: Medium depending on threat model. 32-bit storage channel between threads.
+
+* Fixed a kernel data abort in VSpace cache maintenance on Arm hyp for frames outside the kernel's physical memory
+  window, and an incorrect corresponding check for page flushes on AArch32 hyp.
+  * Affected configurations: AArch64 and AArch32 with hypervisor support, including verified configurations.
+  * Affected versions: all previous versions
+  * Exploitability: a thread with a VSpace capability and a mapped frame outside the kernel window. Standard Microkit
+    and CAmkES systems do not provide these capabilities.
+  * Severity: Medium. This crashes the system, but exploitability is strongly constrained by capabilities.
+
+* Fixed a NULL pointer write in the MCS fastpath, triggered by deleting an endpoint that a passive server waits on.
+  * Affected configurations: MCS with fastpath (the fastpath is not verified for MCS).
+  * Affected versions: 16.0.0
+  * Exploitability: any thread that can delete such an endpoint. Microkit and CAmkES systems do not provide the ability
+    to delete endpoints.
+  * Severity: Medium. This crashes the system, but exploitability is strongly constrained by capabilities.
+
+* Fixed a core livelock on Arm hyp: dissociating or deleting the active VCPU left its virtual timer running, and the
+  timer interrupt can then re-trigger on every return to user level.
+  * Affected configurations: AArch64 and AArch32 with hypervisor support, including verified configurations.
+  * Affected versions: since 12.0.0
+  * Exploitability: a thread with VCPU and TCB capabilities. Microkit does not provide these capabilities. CAmkES VMMs
+    do have these capabilities, but would need to be exploited first.
+  * Severity: Medium. The core makes no further progress, but exploitability is strongly constrained by capabilities.
+
+* Fixed stale TLB entries after unmapping: on AArch32 hyp, TLB flushes always flushed the current VMID; on AArch64
+  without hyp, hardware ASIDs were truncated to 8 bit, so flushes for seL4 ASIDs above 255 hit the wrong ASID.
+  * Affected configurations: AArch32 with hypervisor support, including verified configurations; AArch64 without
+    hypervisor support (unverified).
+  * Affected versions: all previous versions
+  * Exploitability: a thread whose frame is unmapped while its VSpace is not current (AArch32 hyp), or whose VSpace has
+    an seL4 ASID above 255 (AArch64). The thread keeps access to the frame after it is reused. Unmapping a frame needs
+    the Frame capability or the ability to revoke the Frame capability. Unmapping can also be achieved via overmapping
+    with a new frame and new Frame capability, or via unmapping the page table that contains the original frame.
+    Standard Microkit and CAmkES systems do not provide access to these capabilities.
+  * Severity: Medium. Access to memory after it has been reallocated, but exploitability is strongly constrained by
+    capabilities.
+
+* Fixed VT-x memory isolation: EPT mappings of frames from capabilities without read rights were guest-readable,
+  writable and executable; deleting a VCPU did not release its VPID, after which the kernel wrote to the freed VCPU
+  memory.
+  * Affected configurations: x86 with VT-x (unverified).
+  * Affected versions: all previous versions
+  * Exploitability: a VMM with an EPT and a frame capability with reduced rights; a thread that can create and delete
+    VCPU objects. Standard Microkit and CAmkES systems cannot create and delete VCPU objects and cannot diminish their
+    frame capabilities to non-read.
+  * Severity: Medium. Write access to read-only memory, kernel memory corruption, but strongly constrained by
+    capabilities.
+
+* Fixed missing ASID validity check in the IPC fastpath on RISC-V and x86. The fastpath kept switching to a VSpace whose
+  ASID had been revoked, where the slowpath switches to the empty VSpace. This can give access to other VSpaces and to
+  unmapped frames through the TLB.
+  * Affected configurations: RISC-V and x86 with fastpath enabled, but not verified configurations (the fastpath is not
+    verified on RISC-V and x64).
+  * Affected versions: all previous versions
+  * Exploitability: requires authority to delete an ASID pool in use by a running thread and to create a new one.
+    Usually only the system initialiser or allocator components have access to ASID pool capabilities. Microkit and
+    CAmkES systems do not provide access to them.
+  * Severity: Medium. Breaks address space isolation, but strongly constrained by capabilities.
+
+* Fixed stale IOMMU/SMMU state: VT-d unmap operations did not invalidate the IOMMU caches correctly, IO page table
+  unmap on x86 and Arm did not require the IOPageTable capability to be final, and `deleteIOPageTable` on Arm could
+  clear unowned slots. Devices could keep DMA access to unmapped and reallocated memory.
+  * Affected configurations: x86 with `KernelIOMMU` and Arm with SMMU (unverified).
+  * Affected versions: all previous versions
+  * Exploitability: a thread with IOSpace or IO page table capabilities and a DMA-capable device. Microkit and CAmkES
+    systems do not provide user-level access to these capabilities.
+  * Severity: Medium. DMA access to reallocated memory, but strongly constrained by capabilities.
+
+* Fixed missing instruction cache flush on Arm and RISC-V. A new frame owner could potentially execute stale code on
+  that frame from the previous owner.
+  * Affected configurations: all Arm and RISC-V configurations, including verified configurations.
+  * Affected versions: all previous versions
+  * Exploitability: low. The new owner must execute from reused memory before writing it, and reuse of memory across
+    security boundaries is usually already excluded. Standard Microkit and CAmkES systems do not provide
+    the capabilities to do that.
+  * Severity: Low. Information leakage of instruction contents, strongly constrained by capabilities.
+
+* Fixed the empty VSpace sharing a hardware ASID/VMID with user VSpaces: on AArch32 it ran under the current ASID, on
+  AArch64 hyp VMID 0 was also allocated to user VSpaces.
+  * Affected configurations: AArch32 (with and without hypervisor support) and AArch64 with hypervisor support,
+    including verified configurations.
+  * Affected versions: all previous versions
+  * Exploitability: low. A thread without a valid VSpace can hit stale TLB entries of the previously running VSpace and
+    must force an empty VSpace to be scheduled at the correct time. Standard Microkit and CAmkES systems do not provide
+    the capabilities to do that.
+  * Severity: Low. Limited access to the mappings of another specific VSpace, strongly constrained by capabilities.
+
+* AArch64 now maps frames from capabilities without read rights as non-executable, because execution can reveal content.
+  * Affected configurations: AArch64, including verified configurations.
+  * Affected versions: all previous versions
+  * Exploitability: a thread with a frame capability without read rights. Standard Microkit and CAmkES systems do not
+    provide mechanisms to diminish frame rights.
+  * Severity: Low and strongly constrained by capabilities.
+
+### Changes
+
+- Improved debug printing in debug_dumpScheduler.
+- Improved docs for NUM_DOMAINS limit.
+- Improved docs for seL4 ASIDs and their reuse.
+- Improved caveats docs with more explicit explanation of what is the kernel's responsibility and what is the system
+  designer's responsibility.
+- CMake: fix evaluation of GCC_COLORS to support user-supplied colours.
+- SMMU/IOMMU: add check for final capability in the Page unmap operation like in other Page unmap operations in the
+  kernel. The corresponding capability first has to be revoked before it can be unmapped to not leave other capabilities
+  inconsistent.
+- elfloader: statically check that the CPU count is <= MaxNumNodes to turn boot failure into a compile-time failure.
+- Fix MCS fastpath dequeue case.
+- Change MCS idle thread to maximum period. Previously, the shorter idle thread period would mean a no-op timer IRQ
+  every 5ms.
+- Always sanitise register content in TCBCopyRegisters as already done in TCBWriteRegisters to prevent state that is
+  only legal in VCPU threads from arriving in native threads.
+- Debug API: check for and refuse writes to read-only IPC buffers.
+- Build: produce only relative source paths in generated bitfield files to keep DAWRF checksums constant.
+- Sanitise the TLS_BASE register in TCBSetTLSBase. Previously non-canonical values were accepted on x86_64.
+- Arm, RISC-V: reserve the full device tree region of kernel devices, not only the part the kernel maps. Previously the
+  rest was provided to user level as device untyped.
+
+### Platforms
+
+- stm32mp2: add missing timer to elfloader-devices.
+
+#### X86
+
+- VT-x/EPT: map pages without Read rights (VMKernelOnly) as invalid entries. Previously these entries remained
+  accessible to user space.
+- Allow linking the kernel with LLD.
+- VT-d: properly invalidate IOMMU caches in unmap operations.
+- VT-d: check and fail if Caching Mode is set, because this would require more aggressive cache invalidation.
+- IOAPIC: correctly initialise ioredtbl_state. Previously only IOAPIC 0 was correctly initialised.
+- Fix missing fastpath ASID validity check.
+- VT-x: clean up VPID in finalise operation. Previously vcpu_finalise() only cleaned up the VCPU/TCB association,
+  but not the VPID/VCPU association.
+- ELF: remove redundant BSS clearing.
+- ELF: improved ELF validation before loading.
+- SMP: use correct alignment for SMP kernel state.
+- x64 VT-x SMP: fix issue where VMs are not starting on different cores.
+- x64 VT-x: fix size of null_ept_space to 4096 bytes.
+- x64 VT-x: fix broken VM exit under SMP and co-tenancy.
+- Clear user-controllable flags on kernel entry for SYSCALL AND SYSENTER. Clear DF on interrupt and exception entry.
+  Previously NT and DF could remain set.
+
+#### ARM
+
+- Invalidate the instruction cache on Untyped reset to prevent stale instructions from being
+  visible to new memory owners.
+- Hyp: stop the virtual timer when a VCPU is deleted. Previously the VM timer could fire after the
+  VCPU no longer existed, re-triggering an interrupt on every return to user level.
+- VCPU: remove unnecessary check in seL4_ARM_VCPU_InjectIRQ for target list register being marked in use.
+- AArch64 Hyp: trap further register access for VCPU threads, setting TIDCP, TLOR, TID5.
+- AArch32 Hyp: trap further register access for VCPU threads, setting SWIO (Arm-v7A) and TERR (Arm-v8A).
+- AArch32 Armv8-A: also trap reads to virtual memory registers, setting TRVM.
+- Remove `seL4_VCPUReg_ACTLR` and VCPU access to the implementation defined ACTLR in general. This means only seL4, or
+  the boot chain before seL4, choose the value of this register and this value remains constant.
+- Hyp: remove the ArmHypEnableVCPUCP14SaveAndRestore config option. The implementation of this config option was
+  unfinished and did not actually work.
+- CMake: KernelBenchmarks now depends on KernelArmExportPMUUser. No behaviour change, this models what C #defines did
+  before, but it is now visible at the config level.
+- Always trap PMU (Performance Monitoring Unit) access, unless explicitly exported to user space. Previously VCPU
+  threads could access the PMU.
+- AArch32 debug: halt the kernel on undefined instruction execution in kernel mode and print debug information.
+  Previously this path went to user-level fault handlers. This is useful for debugging and kernel development.
+- AArch32 Hyp: flush correct VMID in the TLB. Previously, the TLB flush went to the current VMID instead of the target
+  VMID.
+- AArch64 Hyp: set a defined value of CPTR_EL2 at boot. Previously seL4 was relying on reasonable values being set by
+  the boot loader. The following bits are set at boot: TFP, TZ, TSM, TTA, TAM.
+- AArch32 Hyp: improve FPU switching scheme and prevent FPEXC leakage. Previously a VCPU thread could modify the
+  FPU-enabled flag which stayed live for any native thread running directly after the VCPU thread.
+- AArch32 Hyp: set a default boot value for HCPTR. Previously seL4 was relying on reasonable values being set by the
+  boot loader.
+- AArch32 Hyp: context-switch the CPACR register for VCPUs and make sure native threads see the seL4-default CPACR for
+  correct FPU operation.
+- AArch32 Hyp: context-switch TTBR0 and TTBR1 as 64-bit registers for VCPUs. With LPAE enabled, these registers are
+  wider than 32 bit.
+- Hyp/GICv3: trap group 0 register access from VMs. seL4 only uses group 1, and allowing group 0 access to VMs would
+  constitute an information channel.
+- Hyp: constrain VSpace cache flushes to physical kernel window. Flushing outside the kernel window would produce a
+  fault during kernel execution.
+- Hyp: trap EL1 debug register access for VCPU threads (TDA, TDOSA, TDRA).
+- AArch64 Hyp: reset TCR_EL1 for native threads and initialise it at boot.
+- AArch32 Hyp: restore full SPSR register on return to user. Use spsr_fsxc instead of spsr (which is spsr_all, which is
+  spsr_fc instead of spsr_fsxc) to restore all currently known fields of SPSR.
+- AArch64: allow debug builds with KernelPrinting=OFF to compile.
+- AArch32: prevent TEEHBR access and Jazelle DBX. Neither is supported by seL4 and would constitute an information
+  channel.
+- Config: set SErrorIgnore default to ON. This is a safer default for release kernels. For debugging kernel and user
+  space it may be useful to set SErrorIgnore to OFF for making speculative execution or user code execution errors
+  observable.
+- iospace: clear only valid, owned slots in deleteIOPageTable. The new check now mirrors the code in all other delete
+  page table operations.
+- AArch64 Hyp: add context-switching for VDISR_EL2 and CSSELR_EL1 registers.
+- AArch32: reserve hardware ASID 0 for empty PD. Previously, the empty/global PD used the currently running ASID.
+- AArch64 Hyp: reserve VMID 0 for only the empty VSpace. Previously, VMID 0 was also used for other VSpaces.
+- AArch64: force XN for VMKernelOnly pages. When user-level pages are mapped without Read, make sure that XN is set, so
+  they also cannot execute code, because executing code can be equivalent to Read.
+- AArch64: check for 16-bit hardware ASID support and abort non-hyp boot if not supported.
+- AArch64: make the hw_asid_t type 16 bit for AArch64 non-hyp (previously 8).
+- AArch64: avoid using invalid PT in TLB flushing.
+- AArch64: the kernel window is now mapped XN.
+- AArch64: the kernel image is now mapped at a constant virtual address and the physical load address is now aligned to
+  2 MiB. On platforms whose RAM starts below a 2 MiB boundary (rpi3, rpi4, rpi5), up to 2 MiB at the start of RAM is now
+  provided as device untyped instead of RAM untyped.
+- SMP: save the user TLS registers before acquiring the kernel lock. Previously a remote stall while waiting for the
+  lock could produce stale TLS state.
+
+#### RISC-V
+
+- Issue fence.i on Untyped reset to prevent stale instructions from being visible to new memory owners.
+- Fix missing fastpath ASID validity check.
+- Fix QEMU PLIC node name compatibility, use interrupt-controller@c000000 instead of the old plic@c000000.
+- Debug/printing: check that all accessed addresses are in the kernel window when printing a user-level stack trace.
+- Treat all S-mode exceptions as kernel faults and halt (with debug print in debug mode).
+- SMP: don't lose reschedule IPIs. Previously a remote call IPI could overwrite a pending reschedule IPI.
+
+### Platforms
+
+* Remove support for the Arndale (`exynos5250`) platform, deprecated since 2025, see also RFC-19.
+* Remove support for the Odroid-X (`exynos4`) platform, deprecated since 2025, see also RFC-19.
+* Remove support for the HiKey (`hikey`) platform, deprecated since 2025, see also RFC-19.
+* Remove support for the Inforce IFC6410 (`apq8064`) platform, deprecated since 2025, see also RFC-19.
+* Change default for exynos5 `KernelARMPlatform` from `exynos5250` to `exynos5422`.
+
+### Upgrade Notes
+
+- ARM Hyp: seL4_ARM_VCPU_InjectIRQ no longer reports seL4_DeleteFirst for list registers that are in use. VMMs need to
+  rely on their own bookkeeping for tracking the list register state.
+- ARM Hyp: VMs now trap on access to implementation-defined system registers and, on AArch64, LORegion and ID group 5
+  registers. VMMs may need to ignore or emulate these accesses or inject an exception into the guest.
+- Several VCPU register enum values have changed. These changes are source compatible, but binary breaking.
+- `seL4_VCPUReg_ACTLR` no longer exists and access to the ACTLR register by VMs is trapped. Modifying the value is no
+  longer possible. If the real value of this register needs to be reported by a VMM to a VM, it can be determined
+  statically by config from the seL4 source and/or the boot code that runs before it.
+- seL4 now traps access to the PMU for guests. Linux touches PMU registers during boot, so Virtual Machine Monitors have
+  to emulate access. If no further PMU use is required, returning zero on read and ignoring writes is enough to run
+  Linux.
+- seL4 now traps access to ThumbEE and Jazelle DBX registers. Linux touches these registers during boot, so Virtual
+  Machine Monitors have to emulate access. Returning zero on read and ignoring writes is safe for running Linux, it only
+  clears these registers the same way seL4 does.
+
+---
+
+## 16.0.0 2026-07-22: BREAKING
+
+This release focusses on validating assumptions, improving checks in unverified code, and fixing known issues.
+
+The MCS configuration for 64-bit RISC-V now has a functional correctness proof, and the functional correctness proof for
+MCS on AArch64 is ongoing. A number of the issues fixed below were discovered in these proofs.
+
+### Security-relevant Changes
+
+* Fixed a potential kernel crash in cache maintenance operations on AArch32 (Armv7). When a stale frame capability was
+  used for cache maintenance operations, the kernel would previously not check whether the frame was still mapped or
+  not. Performing cache maintenance on unmapped frames would lead to a fault during kernel execution which would crash
+  the system. This also affects verified AArch32 configurations, because cache maintenance operations are a verification
+  assumption.
+  * Affected configurations: AArch32 configurations of seL4 with hypervisor extensions off (kernel runs in
+    EL1), including verified configurations. Configurations where seL4 runs in EL2 are not affected.
+  * Affected versions: all previous versions
+  * Exploitability: Any user-level thread with sufficient authority to perform all of the following operations can
+    create an unmapped stale frame cap and then trigger the issue by performing a cache maintenance operation on it: map
+    frame, map page table, unmap page table. Microkit and CAmkES systems do not give their component access to these
+    capabilities, but any component with Untyped capabilities could create threads with enough capabilities to trigger
+    the issue.
+  * Severity: Critical. This crashes the system.
+
+* Fixed a VM escape in `restore_vmx()` on x86-64. A malicious virtual machine monitor in cooperation with a malicious
+  guest could trigger the kernel to jump to a user-crafted address on VM entry failure, leading to arbitrary code
+  execution in kernel mode on VT-x for 64-bit guests.
+  * Affected configurations: unverified x86-64 configurations with VT-x and `KernelX86_64VTX64BitGuests`
+    enabled.
+  * Affected versions: 13.0.0, 14.0.0, 15.0.0
+  * Exploitability: any thread with a VCPU capability (usually the VMM) and cooperation from the VM guest can trigger
+    the failure path. A guest VM alone cannot trigger the entry failure, it requires a cooperating VMM.
+  * Severity: Critical. Arbitrary code execution in kernel mode.
+
+* Fixed context-switching leak for register `PAR_EL1` on AArch32 and AArch64 in hypervisor mode and potential
+  overwriting of `PAR_EL1` in VCPU fault handling on AArch64. This also affects verified Arm configurations, because
+  context switching is a verification assumption.
+  * Affected configurations: AArch32 in hypervisor mode and AArch64 in hypervisor mode
+  * Affected versions: all previous versions for AArch32, since 9.0.0 for AArch64
+  * Exploitability: in any EL1 thread, a specifically timed write to `PAR_EL1` or a specifically timed VCPU fault could
+    overwrite the value of `PAR_EL1` in another thread that was context switched after it wrote, but before it was
+    trying to read back the value. This does not affect EL0 threads.
+  * Severity: Medium. Limited compromise of integrity of `PAR_EL1` in EL1 threads.
+
+### Changes
+
+* Add `seL4_DebugGetThreadAffinity()` syscall to return the current affinity of a thread
+  in SMP configurations.
+* Add new libsel4 constant `seL4_UserVSpaceTop` which is a *inclusive* value representing
+  the highest available address available to user level. The existing constant
+  `seL4_UserTop` is a mix of inclusive and exclusive across existing platforms, however,
+  changing this to be consistent would break userspace and require proof updates.
+* Deprecate the existing `seL4_UserTop` define.
+* Fix libsel4 TCB_Write/ReadRegister to respect `count`. Previously TCB_WriteRegisters/ReadRegisters
+  ignored the count parameter and unconditionally copied the entire seL4_UserContext.
+* Add support for GCC 14. In particular, fix a miscompilation of GCC 14.2 for seL4_Yield on RISC-V.
+* Decrease TCB_SIZE_BITS for configs that MCS + SMP + HYP + benchmarking enabled.
+* Make full physical address space available to Untypeds on 32-bit platforms. Affects Arm and RISC-V.
+  This means there should no longer be a cascade of smaller and smaller Untyped caps reaching up to
+  2^32 - 2^seL4_MinUntypedBits.
+* Add further checks and debug printing for memory regions provided at boot (Arm and RISC-V).
+* Add debug warning when IPC messages are truncated
+* MCS: fix missing cap fault info in `sendFaultIPC`
+* MCS: fix missing cap fault info in `lookupReply`
+* MCS: reliably export timer frequency to userspace in cmake
+
+### Platforms
+
+* Add support for the stm32mp2 SoC family
+* Add support for the bcm2712 SoC (RPI5)
+
+#### X86
+
+* Expose VMX-preemption timer scale MSR via `seL4_X86_VCPU_ReadMSR`.
+* Manual: fix incorrect argument description for X86PageMapEPT.
+* Fix misaligned stack during exception printing in DEBUG configs.
+* Fix potential loss of IRQ notification events in VT-x + SMP configs.
+* Fix register clobber declarations for `restore_vmx()` for clang builds.
+* Fix interrupt source override padding in ACPI parsing
+* Fix PC corruption when exiting kernel lock via `ipiStallCoreCallback()`. When a thread was in the
+  process of entering the kernel lock and at the same time the core was being stalled, the restart
+  program counter of this thread was corrupted.
+* Add validation for BIOS provided MADT entry size, and ensure aligned access.
+* Remove unused trailing padding block in boot info.
+* libsel4: export `seL4_IOPageTableIndexBits` and `seL4_IOPageTableEntryBits`
+* libsel4: export `seL4_X86_IOSpace_CapData` type
+
+#### ARM
+
+* Add support for ARM Cortex-A76
+* Change default for `KernelArmHypEnableVCPUCP14SaveAndRestore` to `OFF` to provide equal defaults for
+  verification and release builds. This affects AArch32/hyp only.
+* Change default for `KernelArmVtimerUpdateVOffset` to `OFF`, which is the setting supported in
+  verification builds and used in most projects.
+* Add debug info printing for invalid vector entry
+* GICv3: enable the system register interface at EL2 in hypervisor configurations. Previously only
+  `ICC_SRE_EL1` was set, but not `ICC_SRE_EL2`. Guest accesses to `ICC_SRE_EL1` now always trap to
+  the kernel and are delivered to the VMM as a VCPU fault.
+* Remove read-only `ISR_EL1` from VCPU context. The register cannot be context-switched by the kernel.
+* Fix missing `dsb` in `seL4_ARM_Page_Unify_Instruction`.
+* MCS: fix missing queue check in MCS/Arm VCPU interaction
+
+### Upgrade Notes
+
+* AArch32 with hypervisor mode enabled only: if the option `KernelArmHypEnableVCPUCP14SaveAndRestore` is required,
+  manually set it to `ON` in the build.
+* User-level allocation libraries for 32-bit platforms need to be robust for Untyped caps whose physical address range
+  reaches the end of the address space. If `base` and `size` are the physical address base of an Untyped cap and its
+  size, patterns such as `addr < base + BIT(size)` are not overflow safe. Change these into `addr <= base + MASK(size)`.
+  (`size` will always be < 32, in particular <= `seL4_MaxUntypedBits`).
+
+---
+
+## 15.0.0 2026-03-31: BREAKING
+
+### Changes
+
+* Add runtime domain schedule configuration.
+  See [RFC-20](https://sel4.github.io/rfcs/implemented/0200-domain-schedules.html).
+* libsel4: make thread-local IPC buffer optional (see `LibSel4UseThreadLocals`).
+* The `KernelAllowSMCCalls` option can now be used for verification builds
+* Update documentation on `seL4_X86_EPT_VMAttributes`
+* Update documentation for `seL4_VMEnter()`
+* Bitfield generator: support for simple arithmetic expressions and new `field_ptr` keyword for reducing the need for
+  `#ifdef` in bitfield definitions
+* Allow threads to enable FPU for their own TCB
+
+#### Platforms
+
+* Add support for Rock3b (AArch64)
+* Add support for Banana Pi BPI-F3 (RISC-V)
+
+#### X86
+
+* Allow user space reads from `VMX_CONTROL_SECONDARY_PROCESSOR_CONTROLS`. Previously only writes were allowed.
+* Do not force 64-bit VCPU mode for `X86_64_VTX_64BIT_GUESTS` to enable guests managing their own mode transition, e.g.
+  for UEFI firmware.
+* Allow user space reads and writes to `VMX_CONTROL_ENTRY_CONTROLS` field, e.g. for enabling long mode and loading of
+  certain MSRs on VM Entry.
+* Allow `CR0.PE` and `CR0.PG` to be cleared if "Unrestricted Guest" mode is supported by the host CPU. This mode allows
+  guest software to run in unpaged protected mode or in real-address mode.
+* Skip the boot time clock sync test on Qemu, because timing is too unreliable under simulation
+* Improve boot code error reporting on UART
+
+#### ARM
+
+* Support for choosing between GICv2 and GICv3 on Qemu
+* Avoid trapping CPACR_EL1 accesses in hypervisor mode
+* Performance improvements for FPU switching
+
+
+### Upgrade Notes
+
+If using domains, replace any custom `domain_schedule.c` file with initialisation code in user space, or use
+corresponding features in user-space frameworks such as Microkit and CAmkES. With MCS, the domain duration is now
+configured in timer ticks instead of microseconds.
 
 ---
 

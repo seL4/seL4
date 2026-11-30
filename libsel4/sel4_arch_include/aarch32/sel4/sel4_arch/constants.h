@@ -74,8 +74,7 @@ typedef enum {
 typedef enum {
     seL4_VCPUReg_SCTLR = 0,
     seL4_VCPURegSaveRange_start, /* begin vcpu save/restore reg range */
-    seL4_VCPUReg_ACTLR = seL4_VCPURegSaveRange_start,
-    seL4_VCPUReg_TTBCR,
+    seL4_VCPUReg_TTBCR = seL4_VCPURegSaveRange_start,
     seL4_VCPUReg_TTBR0,
     seL4_VCPUReg_TTBR1,
     seL4_VCPUReg_DACR,
@@ -89,7 +88,6 @@ typedef enum {
     seL4_VCPUReg_NMRR,
     seL4_VCPUReg_CIDR,
     seL4_VCPUReg_TPIDRPRW,
-    seL4_VCPUReg_FPEXC,
     seL4_VCPUReg_LRsvc,
     seL4_VCPUReg_SPsvc,
     seL4_VCPUReg_LRabt,
@@ -111,13 +109,21 @@ typedef enum {
     seL4_VCPUReg_SPSRund,
     seL4_VCPUReg_SPSRirq,
     seL4_VCPUReg_SPSRfiq,
-    seL4_VCPURegSaveRange_end = seL4_VCPUReg_SPSRfiq, /* end vcpu save/restore reg range */
+    seL4_VCPUReg_PARhigh,
+    seL4_VCPUReg_PARlow,
+    seL4_VCPUReg_TTBR0high,
+    seL4_VCPUReg_TTBR1high,
+    seL4_VCPUReg_CSSELR,
+    seL4_VCPUReg_VDISR,
+    seL4_VCPURegSaveRange_end = seL4_VCPUReg_VDISR, /* end vcpu save/restore reg range */
     seL4_VCPUReg_CNTV_CTL,
     seL4_VCPUReg_CNTV_CVALhigh,
     seL4_VCPUReg_CNTV_CVALlow,
     seL4_VCPUReg_CNTVOFFhigh,
     seL4_VCPUReg_CNTVOFFlow,
     seL4_VCPUReg_CNTKCTL,
+    seL4_VCPUReg_CPACR,
+    seL4_VCPUReg_FPEXC,
     seL4_VCPUReg_Num,
     SEL4_FORCE_LONG_ENUM(seL4_VCPUReg),
 } seL4_VCPUReg;
@@ -163,18 +169,9 @@ typedef enum {
 #define seL4_LargePageBits 16
 #define seL4_SlotBits 4
 
-#if ( \
-    defined(CONFIG_HAVE_FPU) && ( \
-        (defined(CONFIG_ARM_HYPERVISOR_SUPPORT) && defined(CONFIG_ARM_HYP_ENABLE_VCPU_CP14_SAVE_AND_RESTORE)) || \
-        defined(CONFIG_HARDWARE_DEBUG_API) \
-    ) \
-)
+#if defined(CONFIG_HAVE_FPU) && defined(CONFIG_HARDWARE_DEBUG_API)
 #define seL4_TCBBits 11
-#elif ( \
-    defined(CONFIG_HAVE_FPU) || \
-    (defined(CONFIG_ARM_HYPERVISOR_SUPPORT) && defined(CONFIG_ARM_HYP_ENABLE_VCPU_CP14_SAVE_AND_RESTORE)) || \
-    defined(CONFIG_HARDWARE_DEBUG_API) \
-)
+#elif defined(CONFIG_HAVE_FPU) || defined(CONFIG_HARDWARE_DEBUG_API)
 #define seL4_TCBBits 10
 #else
 #define seL4_TCBBits 9

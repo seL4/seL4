@@ -119,8 +119,9 @@ static inline int fastpath_reply_cap_check(cap_t cap)
 static inline void NORETURN FORCE_INLINE fastpath_restore(word_t badge, word_t msgInfo, tcb_t *cur_thread)
 {
     c_exit_hook();
+    arm_load_thread_id(cur_thread);
 
-#ifdef ARM_CP14_SAVE_AND_RESTORE_NATIVE_THREADS
+#ifdef CONFIG_HARDWARE_DEBUG_API
     restore_user_debug_context(cur_thread);
 #endif
 
@@ -144,7 +145,7 @@ static inline void NORETURN FORCE_INLINE fastpath_restore(word_t badge, word_t m
             "msr elr_hyp, lr    \n"
             /* prepare the user status register */
             "ldr lr, [sp, #8]   \n"
-            "msr spsr, lr       \n"
+            "msr spsr_fsxc, lr  \n"
             /* Finally, pop our LR */
             "pop {lr}           \n"
             /* Return to user */

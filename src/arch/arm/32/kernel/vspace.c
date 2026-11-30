@@ -53,6 +53,8 @@
 #define ATTRINDX_NONCACHEABLE 0x0  /* strongly ordered or device memory */
 #endif /* CONFIG_ARM_HYPERVISOR_SUPPORT */
 
+static void setGlobalPD(void);
+
 struct resolve_ret {
     paddr_t frameBase;
     vm_page_size_t frameSize;
@@ -548,7 +550,7 @@ BOOT_CODE void activate_kernel_vspace(void)
        that everything we've written (particularly the kernel page tables)
        is committed. */
     cleanInvalidateL1Caches();
-    setCurrentPD(addrFromKPPtr(armKSGlobalPD));
+    setGlobalPD();
     invalidateLocalTLB();
     lockTLBEntry(PPTR_BASE);
     lockTLBEntry(PPTR_VECTOR_TABLE);
@@ -997,6 +999,25 @@ bool_t CONST isIOSpaceFrameCap(cap_t cap)
 #endif
 }
 
+/** Switch to the empty PD on the reserved HW ASID */
+static void setGlobalPD(void)
+{
+#ifdef CONFIG_ARM_HYPERVISOR_SUPPORT
+    writeContextIDAndPD(hwASIDReserved, addrFromKPPtr(armUSGlobalPD));
+#else
+    /* Before changing the PD ensure all memory accesses have completed */
+    dsb();
+    /* First switch to global PD on old ASID. Stale TLB entries may exist
+       under the old ASID, but no new stale mappings can be added any more. */
+    writeTTBR0Ptr(addrFromKPPtr(armKSGlobalPD));
+    /* Ensure the PD switch completes before we do anything else */
+    isb();
+    /* Switch to reserved HW ASID. Only empty/global kernel mappings are
+       now available from the TLB. */
+    setHardwareASID(hwASIDReserved);
+#endif
+}
+
 void setVMRoot(tcb_t *tcb)
 {
     cap_t threadRoot;
@@ -1008,11 +1029,7 @@ void setVMRoot(tcb_t *tcb)
 
     if (cap_get_capType(threadRoot) != cap_page_directory_cap ||
         !cap_page_directory_cap_get_capPDIsMapped(threadRoot)) {
-#ifdef CONFIG_ARM_HYPERVISOR_SUPPORT
-        setCurrentPD(addrFromKPPtr(armUSGlobalPD));
-#else
-        setCurrentPD(addrFromKPPtr(armKSGlobalPD));
-#endif
+        setGlobalPD();
         return;
     }
 
@@ -1020,11 +1037,7 @@ void setVMRoot(tcb_t *tcb)
     asid = cap_page_directory_cap_get_capPDMappedASID(threadRoot);
     find_ret = findPDForASID(asid);
     if (unlikely(find_ret.status != EXCEPTION_NONE || find_ret.pd != pd)) {
-#ifdef CONFIG_ARM_HYPERVISOR_SUPPORT
-        setCurrentPD(addrFromKPPtr(armUSGlobalPD));
-#else
-        setCurrentPD(addrFromKPPtr(armKSGlobalPD));
-#endif
+        setGlobalPD();
         return;
     }
 
@@ -1126,23 +1139,24 @@ hw_asid_t findFreeHWASID(void)
          hw_asid_offset <= (word_t)((hw_asid_t) - 1);
          hw_asid_offset ++) {
         hw_asid = armKSNextASID + ((hw_asid_t)hw_asid_offset);
-        if (armKSHWASIDTable[hw_asid] == asidInvalid) {
+        if (hw_asid != hwASIDReserved && armKSHWASIDTable[hw_asid] == asidInvalid) {
             return hw_asid;
         }
     }
 
-    hw_asid = armKSNextASID;
-
     /* If we've scanned the table without finding a free ASID */
+    hw_asid = armKSNextASID;
     invalidateASID(armKSHWASIDTable[hw_asid]);
 
     /* Flush TLB */
     invalidateTranslationASID(hw_asid);
     armKSHWASIDTable[hw_asid] = asidInvalid;
 
-    /* Increment the NextASID index */
+    /* Increment the NextASID index, skipping the reserved ASID 0 on wrap */
     armKSNextASID++;
-
+    if (armKSNextASID == hwASIDReserved) {
+        armKSNextASID = hwASIDMin;
+    }
     return hw_asid;
 }
 
@@ -1788,8 +1802,10 @@ static void doFlush(int invLabel, vptr_t start, vptr_t end, paddr_t pstart)
         /* ...then invalidate the corresponding instruction lines
            to point of unification... */
         invalidateCacheRange_I(start, end, pstart);
-        /* ...then invalidate branch predictors. */
+        /* ...then invalidate branch predictors... */
         branchFlushRange(start, end, pstart);
+        /* ... then wait for the completion of invalidations. */
+        dsb();
         /* Ensure new instructions come from fresh cache lines. */
         isb();
         break;
@@ -2093,6 +2109,15 @@ static exception_t decodeARMPageDirectoryInvocation(word_t invLabel, word_t leng
         pstart = resolve_ret.frameBase
                  + (start & MASK(pageBitsForSize(resolve_ret.frameSize)));
 
+#ifdef CONFIG_ARM_HYPERVISOR_SUPPORT
+        /* Don't let applications flush outside of the kernel window.
+           pstart + (end - start) can overflow at the top of the address space. */
+        if (pstart < physBase() || pstart > PADDR_TOP || (end - start) > PADDR_TOP - pstart) {
+            userError("PD Flush: Outside of kernel physical memory window");
+            current_syscall_error.type = seL4_IllegalOperation;
+            return EXCEPTION_SYSCALL_ERROR;
+        }
+#endif
 
         setThreadState(NODE_STATE(ksCurThread), ThreadState_Restart);
         return performPDFlush(invLabel, pd, asid, start, end - 1, pstart);
@@ -2455,6 +2480,20 @@ static exception_t decodeARMFrameInvocation(word_t invLabel, word_t length,
         page_size = 1 << pageBitsForSize(generic_frame_cap_get_capFSize(cap));
         page_base = addrFromPPtr((void *)generic_frame_cap_get_capFBasePtr(cap));
 
+#ifndef CONFIG_ARM_HYPERVISOR_SUPPORT
+        /* When not in hypervisor mode, we flush via user virtual addresses and
+           need to make sure the mapping info in the cap is not stale. */
+        resolve_ret_t resolve_ret = resolveVAddr(pd.pd, vaddr);
+        if (unlikely(!resolve_ret.valid ||
+                     resolve_ret.frameSize != generic_frame_cap_get_capFSize(cap) ||
+                     resolve_ret.frameBase != page_base)) {
+            userError("Page Flush: Attempting to use cap with stale mapping information.");
+            current_syscall_error.type = seL4_InvalidCapability;
+            current_syscall_error.invalidCapNumber = 0;
+            return EXCEPTION_SYSCALL_ERROR;
+        }
+#endif
+
         if (start >= page_size || end > page_size) {
             userError("Page Flush: Requested range not inside page");
             current_syscall_error.type = seL4_InvalidArgument;
@@ -2468,9 +2507,10 @@ static exception_t decodeARMFrameInvocation(word_t invLabel, word_t length,
         end += vaddr;
 
 #ifdef CONFIG_ARM_HYPERVISOR_SUPPORT
-        /* Don't let applications flush outside of the kernel window */
-        if (pstart < physBase() || ((end - start) + pstart) > PADDR_TOP) {
-            userError("Page Flush: Overlaps kernel region.");
+        /* Don't let applications flush outside of the kernel window.
+           pstart + (end - start) can overflow at the top of the address space. */
+        if (pstart < physBase() || pstart > PADDR_TOP || (end - start) > PADDR_TOP - pstart) {
+            userError("Page Flush: Outside of kernel physical memory window");
             current_syscall_error.type = seL4_IllegalOperation;
             return EXCEPTION_SYSCALL_ERROR;
         }
@@ -2730,10 +2770,9 @@ exception_t benchmark_arch_map_logBuffer(word_t frame_cptr)
 #ifdef CONFIG_DEBUG_BUILD
 void kernelPrefetchAbort(word_t pc, word_t lr) VISIBLE;
 void kernelDataAbort(word_t pc) VISIBLE;
+void kernelUndefinedInstruction(word_t pc, word_t lr) VISIBLE;
 
 #ifdef CONFIG_ARM_HYPERVISOR_SUPPORT
-
-void kernelUndefinedInstruction(word_t pc) VISIBLE;
 
 void kernelPrefetchAbort(word_t pc, word_t lr)
 {
@@ -2753,11 +2792,12 @@ void kernelDataAbort(word_t pc)
     halt();
 }
 
-void kernelUndefinedInstruction(word_t pc)
+void kernelUndefinedInstruction(word_t pc, word_t lr)
 {
     printf("\n\nKERNEL UNDEFINED INSTRUCTION!\n");
     printf("Faulting instruction: 0x%"SEL4_PRIx_word"\n", pc);
     printf("HSR: 0x%"SEL4_PRIx_word"\n", getHSR());
+    printf("LR: 0x%"SEL4_PRIx_word"\n", lr);
     halt();
 }
 
@@ -2778,6 +2818,14 @@ void kernelDataAbort(word_t pc)
     printf("Faulting instruction: 0x%"SEL4_PRIx_word"\n", pc);
     printf("FAR: 0x%"SEL4_PRIx_word" DFSR: 0x%"SEL4_PRIx_word"\n",
            getFAR(), getDFSR());
+    halt();
+}
+
+void kernelUndefinedInstruction(word_t pc, word_t lr)
+{
+    printf("\n\nKERNEL UNDEFINED INSTRUCTION!\n");
+    printf("Faulting instruction: 0x%"SEL4_PRIx_word"\n", pc);
+    printf("LR: 0x%"SEL4_PRIx_word"\n", lr);
     halt();
 }
 #endif /* CONFIG_ARM_HYPERVISOR_SUPPORT */

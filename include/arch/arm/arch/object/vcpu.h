@@ -13,6 +13,9 @@
 #include <api/failures.h>
 #include <linker.h>
 
+#define HCR_TID5     BIT(58)     /* Trap ID group 5 (GMID_EL1)     */
+#define HCR_TERR     BIT(36)     /* Trap RAS error record access   */
+#define HCR_TLOR     BIT(35)     /* Trap LOR registers             */
 #define HCR_RW       BIT(31)     /* Execution state control        */
 #define HCR_TRVM     BIT(30)     /* trap reads of VM controls      */
 #define HCR_HCD      BIT(29)     /* Disable HVC                    */
@@ -24,7 +27,7 @@
 #define HCR_TPC      BIT(23)     /* Trap cache maintenance PoC     */
 #define HCR_TSW      BIT(22)     /* Trap cache maintenance set/way */
 #define HCR_TCACHE   (HCR_TPU | HCR_TPC | HCR_TSW)
-#define HCR_TAC      BIT(21)     /* Trap ACTLR access              */
+#define HCR_TACR     BIT(21)     /* Trap ACTLR access              */
 #define HCR_TIDCP    BIT(20)     /* Trap lockdown                  */
 #define HCR_TSC      BIT(19)     /* Trap SMC instructions          */
 #define HCR_TID3     BIT(18)     /* Trap ID register 3             */
@@ -78,21 +81,24 @@ struct vcpu {
     word_t regs[seL4_VCPUReg_Num];
     bool_t vppi_masked[n_VPPIEventIRQ];
 #ifdef CONFIG_VTIMER_UPDATE_VOFFSET
-    /* word_t vcpu_padding; */
+#ifdef CONFIG_ARCH_AARCH32
     /* vTimer is 8-bytes wide and has the same 8-byte alignment requirement.
-     * If the sum of n_VPPIEventIRQ and seL4_VCPUReg_Num is odd, we do not need
-     * extra padding. If the sum is even we do. It currently is odd, so the extra
-     * padding above is unnecessary for the struct to remain packed on 32 bit
-     * platforms.
+     * On 32-bit platforms, if the sum of n_VPPIEventIRQ and seL4_VCPUReg_Num
+     * is odd, we do not need extra padding. If the sum is even we do. It
+     * currently is even, so the padding below is necessary for the struct to
+     * remain packed. On 64-bit platforms all members are 8-byte aligned and
+     * no padding is needed.
      */
+    word_t vcpu_padding;
+#endif
     struct vTimer virtTimer;
 #endif
 };
 typedef struct vcpu vcpu_t;
 compile_assert(vcpu_size_correct, sizeof(struct vcpu) <= BIT(VCPU_SIZE_BITS))
-#ifdef CONFIG_VTIMER_UPDATE_VOFFSET
+#if defined(CONFIG_VTIMER_UPDATE_VOFFSET) && defined(CONFIG_ARCH_AARCH32)
 compile_assert(vcpu_virt_timer_alignment_valid,
-               (seL4_VCPUReg_Num + n_VPPIEventIRQ) % 2 == 1)
+               (seL4_VCPUReg_Num + n_VPPIEventIRQ) % 2 == 0)
 #endif
 
 void VGICMaintenance(void);

@@ -86,15 +86,19 @@ void NORETURN fastpath_call(word_t cptr, word_t msgInfo)
     stored_hw_asid = cap_pd[PD_ASID_SLOT];
 #endif
 
-#ifdef CONFIG_ARCH_X86_64
-    /* borrow the stored_hw_asid for PCID */
-    stored_hw_asid.words[0] = cap_pml4_cap_get_capPML4MappedASID_fp(newVTable);
+#if defined(CONFIG_ARCH_X86_64) || defined(CONFIG_ARCH_IA32)
+    /* Need to test that the ASID is still valid */
+    asid_t asid = vspace_root_getMappedASID_fp(newVTable);
+    asid_map_t asid_map = findMapForASID(asid);
+    if (unlikely(asid_map_get_type(asid_map) != asid_map_asid_map_vspace ||
+                 (vspace_root_t *)asid_map_asid_map_vspace_get_vspace_root(asid_map) != cap_pd)) {
+        slowpath(SysCall);
+    }
+    /* Borrow the stored_hw_asid for PCID on x86_64. On ia32 this value will be ignored, but
+     * it is passed to a function below, so at least some value needs to be written. */
+    stored_hw_asid.words[0] = asid;
 #endif
 
-#ifdef CONFIG_ARCH_IA32
-    /* stored_hw_asid is unused on ia32 fastpath, but gets passed into a function below. */
-    stored_hw_asid.words[0] = 0;
-#endif
 #ifdef CONFIG_ARCH_AARCH64
     /* Need to test that the ASID is still valid */
     asid_t asid = cap_vspace_cap_get_capVSMappedASID(newVTable);
@@ -116,8 +120,13 @@ void NORETURN fastpath_call(word_t cptr, word_t msgInfo)
 #endif
 
 #ifdef CONFIG_ARCH_RISCV
+    /* Need to test that the ASID is still valid */
+    asid_t asid = cap_page_table_cap_get_capPTMappedASID(newVTable);
+    if (unlikely(findVSpaceForASID_fp(asid) != cap_pd)) {
+        slowpath(SysCall);
+    }
     /* Get HW ASID */
-    stored_hw_asid.words[0] = cap_page_table_cap_get_capPTMappedASID(newVTable);
+    stored_hw_asid.words[0] = asid;
 #endif
 
     /* let gcc optimise this out for 1 domain */
@@ -178,6 +187,9 @@ void NORETURN fastpath_call(word_t cptr, word_t msgInfo)
     endpoint_ptr_set_epQueue_head_np(ep_ptr, TCB_REF(dest->tcbEPNext));
     if (unlikely(dest->tcbEPNext)) {
         dest->tcbEPNext->tcbEPPrev = NULL;
+#ifdef CONFIG_KERNEL_MCS
+        dest->tcbEPNext = NULL;
+#endif
     } else {
         endpoint_ptr_mset_epQueue_tail_state(ep_ptr, 0, EPState_Idle);
     }
@@ -196,14 +208,7 @@ void NORETURN fastpath_call(word_t cptr, word_t msgInfo)
     sc->scTcb = dest;
     dest->tcbSchedContext = sc;
     NODE_STATE(ksCurThread)->tcbSchedContext = NULL;
-
-    reply_t *old_caller = sc->scReply;
-    reply->replyPrev = call_stack_new(REPLY_REF(sc->scReply), false);
-    if (unlikely(old_caller)) {
-        old_caller->replyNext = call_stack_new(REPLY_REF(reply), false);
-    }
-    reply->replyNext = call_stack_new(SC_REF(sc), true);
-    sc->scReply = reply;
+    reply_push(sc, reply);
 #else
     /* Get sender reply slot */
     cte_t *replySlot = TCB_PTR_CTE_PTR(NODE_STATE(ksCurThread), tcbReply);
@@ -308,8 +313,8 @@ void NORETURN fastpath_reply_recv(word_t cptr, word_t msgInfo)
     /* check that its valid and at the head of the call chain
        and that the current thread's SC is going to be donated. */
     if (unlikely(reply_ptr->replyTCB == NULL ||
-                 call_stack_get_isHead(reply_ptr->replyNext) == 0 ||
-                 SC_PTR(call_stack_get_callStackPtr(reply_ptr->replyNext)) != NODE_STATE(ksCurThread)->tcbSchedContext)) {
+                 reply_ptr->replySC == NULL ||
+                 reply_ptr->replySC != NODE_STATE(ksCurThread)->tcbSchedContext)) {
         slowpath(SysReplyRecv);
     }
 
@@ -365,13 +370,19 @@ void NORETURN fastpath_reply_recv(word_t cptr, word_t msgInfo)
     stored_hw_asid = cap_pd[PD_ASID_SLOT];
 #endif
 
-#ifdef CONFIG_ARCH_X86_64
-    stored_hw_asid.words[0] = cap_pml4_cap_get_capPML4MappedASID(newVTable);
+#if defined(CONFIG_ARCH_X86_64) || defined(CONFIG_ARCH_IA32)
+    /* Need to test that the ASID is still valid */
+    asid_t asid = vspace_root_getMappedASID_fp(newVTable);
+    asid_map_t asid_map = findMapForASID(asid);
+    if (unlikely(asid_map_get_type(asid_map) != asid_map_asid_map_vspace ||
+                 (vspace_root_t *)asid_map_asid_map_vspace_get_vspace_root(asid_map) != cap_pd)) {
+        slowpath(SysReplyRecv);
+    }
+    /* Borrow the stored_hw_asid for PCID on x86_64. On ia32 this value will be ignored, but
+     * it is passed to a function below, so at least some value needs to be written. */
+    stored_hw_asid.words[0] = asid;
 #endif
-#ifdef CONFIG_ARCH_IA32
-    /* stored_hw_asid is unused on ia32 fastpath, but gets passed into a function below. */
-    stored_hw_asid.words[0] = 0;
-#endif
+
 #ifdef CONFIG_ARCH_AARCH64
     /* Need to test that the ASID is still valid */
     asid_t asid = cap_vspace_cap_get_capVSMappedASID(newVTable);
@@ -394,7 +405,13 @@ void NORETURN fastpath_reply_recv(word_t cptr, word_t msgInfo)
 #endif
 
 #ifdef CONFIG_ARCH_RISCV
-    stored_hw_asid.words[0] = cap_page_table_cap_get_capPTMappedASID(newVTable);
+    /* Need to test that the ASID is still valid */
+    asid_t asid = cap_page_table_cap_get_capPTMappedASID(newVTable);
+    if (unlikely(findVSpaceForASID_fp(asid) != cap_pd)) {
+        slowpath(SysReplyRecv);
+    }
+    /* Get HW ASID */
+    stored_hw_asid.words[0] = asid;
 #endif
 
     /* Ensure the original caller can be scheduled directly. */
@@ -465,7 +482,7 @@ void NORETURN fastpath_reply_recv(word_t cptr, word_t msgInfo)
     } else {
 #ifdef CONFIG_KERNEL_MCS
         /* Update queue. */
-        tcb_queue_t queue = tcbEPAppend(NODE_STATE(ksCurThread), ep_ptr_get_queue(ep_ptr));
+        tcb_queue_t queue = tcbAppend(NODE_STATE(ksCurThread), ep_ptr_get_queue(ep_ptr));
         endpoint_ptr_set_epQueue_head_np(ep_ptr, TCB_REF(queue.head));
         endpoint_ptr_mset_epQueue_tail_state(ep_ptr, TCB_REF(queue.end), EPState_Recv);
 #else
@@ -482,20 +499,11 @@ void NORETURN fastpath_reply_recv(word_t cptr, word_t msgInfo)
 
 #ifdef CONFIG_KERNEL_MCS
     /* update call stack */
-    word_t prev_ptr = call_stack_get_callStackPtr(reply_ptr->replyPrev);
     sched_context_t *sc = NODE_STATE(ksCurThread)->tcbSchedContext;
     NODE_STATE(ksCurThread)->tcbSchedContext = NULL;
     caller->tcbSchedContext = sc;
     sc->scTcb = caller;
-
-    sc->scReply = REPLY_PTR(prev_ptr);
-    if (unlikely(REPLY_PTR(prev_ptr) != NULL)) {
-        sc->scReply->replyNext = reply_ptr->replyNext;
-    }
-
-    /* TODO neccessary? */
-    reply_ptr->replyPrev.words[0] = 0;
-    reply_ptr->replyNext.words[0] = 0;
+    reply_pop(reply_ptr);
 #else
     /* Delete the reply cap. */
     mdb_node_ptr_mset_mdbNext_mdbRevocable_mdbFirstBadged(
@@ -680,7 +688,7 @@ void NORETURN fastpath_signal(word_t cptr, word_t msgInfo)
         cancelIPC_fp(dest);
     } else {
         /* Dequeue dest from the notification queue */
-        ntfn_queue_dequeue_fp(dest, ntfnPtr);
+        tcbNTFNDequeue(dest, ntfnPtr);
     }
 
     /* Wake up the signalled thread and transfer badge */
@@ -844,6 +852,9 @@ void NORETURN fastpath_vm_fault(vm_fault_type_t type)
     endpoint_ptr_set_epQueue_head_np(ep_ptr, TCB_REF(dest->tcbEPNext));
     if (unlikely(dest->tcbEPNext)) {
         dest->tcbEPNext->tcbEPPrev = NULL;
+#ifdef CONFIG_KERNEL_MCS
+        dest->tcbEPNext = NULL;
+#endif
     } else {
         endpoint_ptr_mset_epQueue_tail_state(ep_ptr, 0, EPState_Idle);
     }
@@ -862,14 +873,7 @@ void NORETURN fastpath_vm_fault(vm_fault_type_t type)
     sc->scTcb = dest;
     dest->tcbSchedContext = sc;
     NODE_STATE(ksCurThread)->tcbSchedContext = NULL;
-
-    reply_t *old_caller = sc->scReply;
-    reply->replyPrev = call_stack_new(REPLY_REF(sc->scReply), false);
-    if (unlikely(old_caller)) {
-        old_caller->replyNext = call_stack_new(REPLY_REF(reply), false);
-    }
-    reply->replyNext = call_stack_new(SC_REF(sc), true);
-    sc->scReply = reply;
+    reply_push(sc, reply);
 #else
     /* Get sender reply slot */
     cte_t *replySlot = TCB_PTR_CTE_PTR(NODE_STATE(ksCurThread), tcbReply);

@@ -190,9 +190,14 @@ BOOT_CODE static bool_t init_cpu(void)
 #endif
 
     activate_kernel_vspace();
-    if (config_set(CONFIG_ARM_HYPERVISOR_SUPPORT)) {
-        vcpu_boot_init();
+
+#ifdef CONFIG_ARCH_AARCH64
+    /* After activate_kernel_vspace(), so printf() is available. */
+    if (!config_set(CONFIG_ARM_HYPERVISOR_SUPPORT) && !check16BitASID()) {
+        printf("ERROR: kernel requires 16-bit ASIDs\n");
+        return false;
     }
+#endif
 
 #ifdef CONFIG_HARDWARE_DEBUG_API
     if (!Arch_initHardwareBreakpoints()) {
@@ -222,6 +227,14 @@ BOOT_CODE static bool_t init_cpu(void)
     setVtable((pptr_t)arm_vector_table);
 #endif /* CONFIG_ARCH_AARCH64 */
 
+    cpu_initLocalIRQController();
+
+    if (config_set(CONFIG_ARM_HYPERVISOR_SUPPORT)) {
+        vcpu_boot_init();
+    }
+
+    /* FPU init must come after vcpu_boot_init(), which sets the default HYP
+     * FPU traps that the FPU init then adjusts. */
     haveHWFPU = fpsimd_HWCapTest();
 
     /* Disable FPU to avoid channels where a platform has an FPU but doesn't make use of it */
@@ -239,8 +252,6 @@ BOOT_CODE static bool_t init_cpu(void)
         return false;
     }
 #endif /* CONFIG_HAVE_FPU */
-
-    cpu_initLocalIRQController();
 
 #ifdef CONFIG_ENABLE_BENCHMARKS
     arm_init_ccnt();
@@ -470,12 +481,7 @@ static BOOT_CODE bool_t try_init_kernel(
         extra_bi_offset += dtb_size;
     }
 
-    if (extra_bi_size > extra_bi_offset) {
-        /* provide a chunk for any leftover padding in the extended boot info */
-        header.id = SEL4_BOOTINFO_HEADER_PADDING;
-        header.len = (extra_bi_size - extra_bi_offset);
-        *(seL4_BootInfoHeader *)(rootserver.extra_bi + extra_bi_offset) = header;
-    }
+    assert(extra_bi_size == extra_bi_offset);
 
     if (config_set(CONFIG_TK1_SMMU)) {
         ndks_boot.bi_frame->ioSpaceCaps = create_iospace_caps(root_cnode_cap);

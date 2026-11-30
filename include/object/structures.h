@@ -290,12 +290,17 @@ struct tcb {
     word_t tcbAffinity;
 #endif /* ENABLE_SMP_SUPPORT */
 
-    /* Previous and next pointers for scheduler queues , 2 words */
+    /* Previous and next pointers for scheduler queues, 2 words
+     * also used for endpoint and notification queues in MCS */
     struct tcb *tcbSchedNext;
     struct tcb *tcbSchedPrev;
-    /* Previous and next pointers for endpoint and notification queues, 2 words */
+
+#ifndef CONFIG_KERNEL_MCS
+    /* Previous and next pointers for endpoint and notification queues, 2 words
+     * only for non-MCS configurations */
     struct tcb *tcbEPNext;
     struct tcb *tcbEPPrev;
+#endif
 
 #ifdef CONFIG_BENCHMARK_TRACK_UTILISATION
     /* 16 bytes (12 bytes aarch32) */
@@ -303,6 +308,12 @@ struct tcb {
 #endif
 };
 typedef struct tcb tcb_t;
+
+/* To enable more uniform code shape between MCS and non-MCS configurations: */
+#ifdef CONFIG_KERNEL_MCS
+#define tcbEPNext tcbSchedNext
+#define tcbEPPrev tcbSchedPrev
+#endif
 
 #ifdef CONFIG_DEBUG_BUILD
 /* This debug_tcb object is inserted into the 'unused' region of a TCB object
@@ -381,17 +392,15 @@ struct reply {
      * The back pointer for this TCB is stored in the thread state.*/
     tcb_t *replyTCB;
 
-    /* 0 if this is the start of the call chain, or points to the
-     * previous reply object in a call chain */
-    call_stack_t replyPrev;
+    /* A scheduling context, if this reply object is the head of the call chain
+       (the last caller before the server) of that scheduling context, and NULL otherwise. */
+    sched_context_t *replySC;
 
-    /* Either a scheduling context if this reply object is the head of the call chain
-     * (the last caller before the server) or another reply object. 0 if no scheduling
-     * context was passed along the call chain */
-    call_stack_t replyNext;
+    /* NULL if this is the start of the call chain, or points to the previous reply object in a call chain */
+    reply_t *replyPrev;
 
-    /* Unused, explicit padding to make struct size the correct power of 2. */
-    word_t padding;
+    /* NULL if this is the end of the call chain, or points to the next reply object in a call chain. */
+    reply_t *replyNext;
 };
 #endif
 

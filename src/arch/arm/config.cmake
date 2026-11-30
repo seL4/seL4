@@ -11,15 +11,12 @@ endif()
 set(KernelArmPASizeBits40 OFF)
 set(KernelArmPASizeBits44 OFF)
 if(KernelArmCortexA35)
-  set(KernelArmICacheVIPT ON)
   set(KernelArmPASizeBits40 ON)
   math(EXPR KernelPaddrUserTop "(1 << 40)")
 elseif(KernelArmCortexA53)
-  set(KernelArmICacheVIPT ON)
   set(KernelArmPASizeBits40 ON)
   math(EXPR KernelPaddrUserTop "(1 << 40)")
 elseif(KernelArmCortexA55)
-  set(KernelArmICacheVIPT ON)
   set(KernelArmPASizeBits40 ON)
   math(EXPR KernelPaddrUserTop "(1 << 40)")
 elseif(KernelArmCortexA57)
@@ -30,15 +27,16 @@ elseif(KernelArmCortexA72)
   # (https://developer.arm.com/documentation/100095/0001/memory-management-unit/about-the-mmu)
   set(KernelArmPASizeBits44 ON)
   math(EXPR KernelPaddrUserTop "(1 << 44)")
+elseif(KernelArmCortexA76)
+  set(KernelArmPASizeBits40 ON)
+  math(EXPR KernelPaddrUserTop "(1 << 40)")
 endif()
 config_set(KernelArmPASizeBits40 ARM_PA_SIZE_BITS_40 "${KernelArmPASizeBits40}")
 config_set(KernelArmPASizeBits44 ARM_PA_SIZE_BITS_44 "${KernelArmPASizeBits44}")
-config_set(KernelArmICacheVIPT ARM_ICACHE_VIPT "${KernelArmICacheVIPT}")
 
 if(KernelSel4ArchAarch32)
-  # 64-bit targets may be building in 32-bit mode,
-  # so make sure maximum paddr is 32-bit.
-  math(EXPR KernelPaddrUserTop "(1 << 32) - 1")
+  # Maximum paddr needs to be exclusive. Code is fine when it wraps to 0.
+  math(EXPR KernelPaddrUserTop "1 << 32")
 endif()
 
 include(src/arch/arm/armv/armv7-a/config.cmake)
@@ -78,7 +76,7 @@ config_option(
   "Build as Hypervisor. Utilise ARM virtualisation extensions to build the kernel as a hypervisor"
   DEFAULT ${KernelSel4ArchArmHyp}
   DEPENDS
-    "KernelArmCortexA15 OR KernelArmCortexA35 OR KernelArmCortexA57 OR KernelArmCortexA53 OR KernelArmCortexA55 OR KernelArmCortexA72"
+    "KernelArmCortexA15 OR KernelArmCortexA35 OR KernelArmCortexA57 OR KernelArmCortexA53 OR KernelArmCortexA55 OR KernelArmCortexA72 OR KernelArmCortexA76"
 )
 
 config_option(KernelArmGicV3 ARM_GIC_V3_SUPPORT "Build support for GICv3" DEFAULT OFF)
@@ -88,18 +86,6 @@ if(KernelArmPASizeBits40 AND ARM_HYPERVISOR_SUPPORT)
 else()
   config_set(KernelAarch64VspaceS2StartL1 AARCH64_VSPACE_S2_START_L1 "OFF")
 endif()
-
-config_option(
-  KernelArmHypEnableVCPUCP14SaveAndRestore
-  ARM_HYP_ENABLE_VCPU_CP14_SAVE_AND_RESTORE
-  "Trap, but don't save/restore VCPUs' CP14 accesses \
-    This allows us to turn off the save and restore of VCPU threads' CP14 \
-    context for performance (or other) reasons, we can just turn them off \
-    and trap them instead, and have the VCPUs' accesses to CP14 \
-    intercepted and delivered to the VM Monitor as fault messages"
-  DEFAULT ON
-  DEPENDS "KernelSel4ArchArmHyp;NOT KernelVerificationBuild"
-  DEFAULT_DISABLED OFF)
 
 config_option(
   KernelArmErrata430973
@@ -149,9 +135,13 @@ config_option(
   "PL0 access to PMU. \
     Grant user access to Performance Monitoring Unit. \
     WARNING: While useful for evaluating performance, \
-    this option opens timing and covert channels."
+    this option opens timing and covert channels. \
+    With hypervisor support, this also leaves the PMU untrapped for guests, \
+    so PMU state is shared between VMs and native threads. \
+    Always enabled when KernelBenchmarks is not none."
   DEFAULT OFF
-  DEPENDS "KernelArchArmV7a OR KernelArchArmV8a;NOT KernelArmCortexA8")
+  DEPENDS "KernelArchArmV7a OR KernelArchArmV8a;NOT KernelEnableBenchmarks"
+  DEFAULT_DISABLED "${KernelEnableBenchmarks}")
 
 config_option(
   KernelArmDisableWFIWFETraps DISABLE_WFI_WFE_TRAPS "Disable the trapping of WFI \
@@ -200,8 +190,8 @@ config_option(
   "By default any SError interrupt will halt the kernel. SErrors may \
     be caused by e.g. writes to read-only device registers or ECC errors. \
     When this option is enabled SErrors will be ignored."
-  DEFAULT OFF
-  DEPENDS "KernelSel4ArchAarch64;NOT KernelVerificationBuild")
+  DEFAULT ON
+  DEPENDS "KernelSel4ArchAarch64")
 mark_as_advanced(KernelAArch64SErrorIgnore)
 
 config_option(
@@ -234,7 +224,8 @@ if(KernelAArch32FPUEnableContextSwitch OR KernelSel4ArchAarch64)
 endif()
 
 if(KernelArmCortexA7 OR KernelArmCortexA8 OR KernelArmCortexA15 OR KernelArmCortexA35
-   OR KernelArmCortexA53 OR KernelArmCortexA55 OR KernelArmCortexA57 OR KernelArmCortexA72)
+   OR KernelArmCortexA53 OR KernelArmCortexA55 OR KernelArmCortexA57 OR KernelArmCortexA72
+   OR KernelArmCortexA76)
   # According to https://developer.arm.com/documentation/100095/0001/functional-description/about-the-cortex-a72-processor-functions/components-of-the-processor
   # the L1 instruction on the Cortex-A72 cache has a 64-byte cache line.
   # Thus, 6 bits are needed.

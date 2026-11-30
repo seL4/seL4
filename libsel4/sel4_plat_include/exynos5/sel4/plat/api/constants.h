@@ -8,7 +8,6 @@
 #include <sel4/config.h>
 
 /* This is used for multiple SOCs:
- * - Exynos5250 (A15)
  * - Exynos5410 (A7/A15)
  * - Exynos5422 (A7/A15)
  * Since the A7 was designed as big.LITTLE companion for the A15, their settings
@@ -22,5 +21,8 @@
 #error "unsupported core"
 #endif
 
-/* First address in the virtual address space that is not accessible to user level */
+/* (Deprecated) First address in the virtual address space that is not accessible to user level */
 #define seL4_UserTop 0xe0000000
+
+/* Last address in the virtual address space that is accessible to user level */
+#define seL4_UserVSpaceTop (seL4_UserTop - 1)

@@ -249,7 +249,6 @@ tcb_queue_t tcbEPAppend(tcb_t *tcb, tcb_queue_t queue)
 
     return queue;
 }
-#endif
 
 /* Remove TCB from an endpoint queue */
 tcb_queue_t tcbEPDequeue(tcb_t *tcb, tcb_queue_t queue)
@@ -268,6 +267,7 @@ tcb_queue_t tcbEPDequeue(tcb_t *tcb, tcb_queue_t queue)
 
     return queue;
 }
+#endif /* CONFIG_KERNEL_MCS */
 
 #ifdef CONFIG_KERNEL_MCS
 
@@ -315,12 +315,11 @@ void tcbReleaseEnqueue(tcb_t *tcb)
     ticks_t new_time;
     tcb_queue_t queue;
 
-    new_time = tcbReadyTime(tcb);
     queue = NODE_STATE_ON_CORE(ksReleaseQueue, tcb->tcbAffinity);
+    new_time = tcbReadyTime(tcb);
 
     if (tcb_queue_empty(queue) || new_time < tcbReadyTime(queue.head)) {
         NODE_STATE_ON_CORE(ksReleaseQueue, tcb->tcbAffinity) = tcb_queue_prepend(queue, tcb);
-        NODE_STATE_ON_CORE(ksReprogram, tcb->tcbAffinity) = true;
     } else {
         if (tcbReadyTime(queue.end) <= new_time) {
             NODE_STATE_ON_CORE(ksReleaseQueue, tcb->tcbAffinity) = tcb_queue_append(queue, tcb);
@@ -332,6 +331,10 @@ void tcbReleaseEnqueue(tcb_t *tcb)
     }
 
     thread_state_ptr_set_tcbInReleaseQueue(&tcb->tcbState, true);
+
+    if (queue.head != NODE_STATE_ON_CORE(ksReleaseQueue, tcb->tcbAffinity).head) {
+        NODE_STATE_ON_CORE(ksReprogram, tcb->tcbAffinity) = true;
+    }
 }
 #endif
 
@@ -458,20 +461,19 @@ void remoteQueueUpdate(tcb_t *tcb)
 }
 
 /* This makes sure the the TCB is not being run on other core.
- * It would request 'IpiRemoteCall_Stall' to switch the core from this TCB
- * We also request the 'irq_reschedule_ipi' to restore the state of target core */
-void remoteTCBStall(tcb_t *tcb)
+ * It would request 'IpiRemoteCall_Stall' to switch the core from this TCB.
+ * Returns true when remote core is stalled, false otherwise. */
+bool_t remoteTCBStall(tcb_t *tcb)
 {
-
     if (
 #ifdef CONFIG_KERNEL_MCS
         tcb->tcbSchedContext &&
 #endif
         tcb->tcbAffinity != getCurrentCPUIndex() &&
         NODE_STATE_ON_CORE(ksCurThread, tcb->tcbAffinity) == tcb) {
-        doRemoteStall(tcb->tcbAffinity);
-        ARCH_NODE_STATE(ipiReschedulePending) |= BIT(tcb->tcbAffinity);
+        return doRemoteStall(tcb->tcbAffinity);
     }
+    return true;
 }
 
 #ifndef CONFIG_KERNEL_MCS
@@ -518,7 +520,7 @@ static exception_t decodeSetAffinity(cap_t cap, word_t length, word_t *buffer)
 #endif /* ENABLE_SMP_SUPPORT */
 
 #ifdef CONFIG_HARDWARE_DEBUG_API
-static exception_t invokeConfigureSingleStepping(bool_t call, word_t *buffer, tcb_t *t,
+static exception_t invokeConfigureSingleStepping(bool_t call, tcb_t *t,
                                                  uint16_t bp_num, word_t n_instrs)
 {
     bool_t bp_was_consumed;
@@ -540,8 +542,9 @@ static exception_t invokeConfigureSingleStepping(bool_t call, word_t *buffer, tc
     }
 
     if (call) {
+        word_t *ipcBuffer = lookupIPCBuffer(true, thread);
         setRegister(thread, badgeRegister, 0);
-        unsigned int length = setMR(thread, buffer, 0, value);
+        unsigned int length = setMR(thread, ipcBuffer, 0, value);
         setRegister(thread, msgInfoRegister, wordFromMessageInfo(
                         seL4_MessageInfo_new(0, 0, 0, length)));
     }
@@ -568,7 +571,7 @@ static exception_t decodeConfigureSingleStepping(cap_t cap, bool_t call, word_t 
     }
 
     setThreadState(NODE_STATE(ksCurThread), ThreadState_Restart);
-    return invokeConfigureSingleStepping(call, buffer, tcb, bp_num, n_instrs);
+    return invokeConfigureSingleStepping(call, tcb, bp_num, n_instrs);
 }
 
 static exception_t invokeSetBreakpoint(tcb_t *tcb, uint16_t bp_num,
@@ -697,21 +700,22 @@ static exception_t decodeSetBreakpoint(cap_t cap, word_t *buffer)
                                vaddr, type, size, rw);
 }
 
-static exception_t invokeGetBreakpoint(bool_t call, word_t *buffer, tcb_t *tcb, uint16_t bp_num)
+static exception_t invokeGetBreakpoint(bool_t call, tcb_t *tcb, uint16_t bp_num)
 {
     tcb_t *thread;
     thread = NODE_STATE(ksCurThread);
     getBreakpoint_t res;
     res = getBreakpoint(tcb, bp_num);
     if (call) {
+        word_t *ipcBuffer = lookupIPCBuffer(true, thread);
         setRegister(thread, badgeRegister, 0);
-        setMR(NODE_STATE(ksCurThread), buffer, 0, res.vaddr);
-        setMR(NODE_STATE(ksCurThread), buffer, 1, res.type);
-        setMR(NODE_STATE(ksCurThread), buffer, 2, res.size);
-        setMR(NODE_STATE(ksCurThread), buffer, 3, res.rw);
-        setMR(NODE_STATE(ksCurThread), buffer, 4, res.is_enabled);
+        setMR(thread, ipcBuffer, 0, res.vaddr);
+        setMR(thread, ipcBuffer, 1, res.type);
+        setMR(thread, ipcBuffer, 2, res.size);
+        setMR(thread, ipcBuffer, 3, res.rw);
+        unsigned int length = setMR(thread, ipcBuffer, 4, res.is_enabled);
         setRegister(thread, msgInfoRegister, wordFromMessageInfo(
-                        seL4_MessageInfo_new(0, 0, 0, 5)));
+                        seL4_MessageInfo_new(0, 0, 0, length)));
     }
     setThreadState(NODE_STATE(ksCurThread), ThreadState_Running);
     return EXCEPTION_NONE;
@@ -733,7 +737,7 @@ static exception_t decodeGetBreakpoint(cap_t cap, bool_t call, word_t *buffer)
     }
 
     setThreadState(NODE_STATE(ksCurThread), ThreadState_Restart);
-    return invokeGetBreakpoint(call, buffer, tcb, bp_num);
+    return invokeGetBreakpoint(call, tcb, bp_num);
 }
 
 static exception_t invokeUnsetBreakpoint(tcb_t *tcb, uint16_t bp_num)
@@ -766,7 +770,8 @@ static exception_t decodeUnsetBreakpoint(cap_t cap, word_t *buffer)
 
 static exception_t invokeSetTLSBase(tcb_t *thread, word_t tls_base)
 {
-    setRegister(thread, TLS_BASE, tls_base);
+    bool_t archInfo = Arch_getSanitiseRegisterInfo(thread);
+    setRegister(thread, TLS_BASE, sanitiseRegister(TLS_BASE, tls_base, archInfo));
     if (thread == NODE_STATE(ksCurThread)) {
         /* If this is the current thread force a reschedule to ensure that any changes
          * to the TLS_BASE are realized */
@@ -845,9 +850,15 @@ static exception_t decodeSetFlags(cap_t cap, word_t length, bool_t call, word_t 
 exception_t decodeTCBInvocation(word_t invLabel, word_t length, cap_t cap,
                                 cte_t *slot, bool_t call, word_t *buffer)
 {
-    /* Stall the core if we are operating on a remote TCB that is currently running */
-    SMP_COND_STATEMENT(remoteTCBStall(TCB_PTR(cap_thread_cap_get_capTCBPtr(cap)));)
+#ifdef ENABLE_SMP_SUPPORT
+    tcb_t *tcb = TCB_PTR(cap_thread_cap_get_capTCBPtr(cap));
 
+    /* Stall the core if we are operating on a remote TCB that is currently running */
+    if (tcb && !remoteTCBStall(tcb)) {
+        setThreadState(NODE_STATE(ksCurThread), ThreadState_Restart);
+        return EXCEPTION_PREEMPTED;
+    }
+#endif
     switch (invLabel) {
     case TCBReadRegisters:
         /* Second level of decoding */
@@ -1075,23 +1086,19 @@ exception_t decodeWriteRegisters(cap_t cap, word_t length, word_t *buffer)
 }
 
 #ifdef CONFIG_KERNEL_MCS
-static bool_t validFaultHandler(cap_t cap)
+bool_t validFaultHandler(cap_t cap)
 {
     switch (cap_get_capType(cap)) {
     case cap_endpoint_cap:
-        if (!cap_endpoint_cap_get_capCanSend(cap) ||
-            (!cap_endpoint_cap_get_capCanGrant(cap) &&
-             !cap_endpoint_cap_get_capCanGrantReply(cap))) {
-            return false;
-        }
-        break;
+        return (cap_endpoint_cap_get_capCanSend(cap) &&
+                (cap_endpoint_cap_get_capCanGrant(cap) ||
+                 cap_endpoint_cap_get_capCanGrantReply(cap)));
     case cap_null_cap:
         /* just has no fault endpoint */
-        break;
+        return true;
     default:
         return false;
     }
-    return true;
 }
 #endif
 
@@ -1899,6 +1906,8 @@ exception_t invokeTCB_CopyRegisters(tcb_t *dest, tcb_t *tcb_src,
                                     bool_t transferFrame, bool_t transferInteger,
                                     word_t transferArch)
 {
+    bool_t archInfo;
+
     if (suspendSource) {
         suspend(tcb_src);
     }
@@ -1907,14 +1916,20 @@ exception_t invokeTCB_CopyRegisters(tcb_t *dest, tcb_t *tcb_src,
         restart(dest);
     }
 
+    /* Sanitise copied values against the destination like in
+     * invokeTCB_WriteRegisters(). Whether a value is legal depends on the
+     * destination thread, e.g. whether it has a VCPU or not. */
+    archInfo = Arch_getSanitiseRegisterInfo(dest);
+
     if (transferFrame) {
         word_t i;
         word_t v;
         word_t pc;
 
         for (i = 0; i < n_frameRegisters; i++) {
-            v = getRegister(tcb_src, frameRegisters[i]);
-            setRegister(dest, frameRegisters[i], v);
+            register_t r = frameRegisters[i];
+            v = getRegister(tcb_src, r);
+            setRegister(dest, r, sanitiseRegister(r, v, archInfo));
         }
 
         pc = getRestartPC(dest);
@@ -1926,8 +1941,9 @@ exception_t invokeTCB_CopyRegisters(tcb_t *dest, tcb_t *tcb_src,
         word_t v;
 
         for (i = 0; i < n_gpRegisters; i++) {
-            v = getRegister(tcb_src, gpRegisters[i]);
-            setRegister(dest, gpRegisters[i], v);
+            register_t r = gpRegisters[i];
+            v = getRegister(tcb_src, r);
+            setRegister(dest, r, sanitiseRegister(r, v, archInfo));
         }
     }
 

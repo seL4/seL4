@@ -106,18 +106,18 @@ UP_STATE_DEFINE(bool_t, armHSVCPUActive);
  * when the kernel runs in EL2.
  */
 asid_t armKSHWASIDTable[BIT(hwASIDBits)];
-hw_asid_t armKSNextASID;
+hw_asid_t armKSNextASID = hwASIDMin;
 #endif
 
 #ifdef CONFIG_ARM_SMMU
 /*recording the state of created SID caps*/
-bool_t smmuStateSIDTable[SMMU_MAX_SID];
+word_t smmuStateSIDTable[SMMU_SID_TABLE_SIZE];
 /* CNode containing the cb_cap that is assigned to sids*/
 cte_t smmuStateSIDNode[BIT(SMMU_SID_CNODE_SLOT_BITS)] ALIGN(BIT(SMMU_SID_CNODE_SLOT_BITS + seL4_SlotBits));
 compile_assert(smmuStateSIDCNodeSize, sizeof(smmuStateSIDNode) >= ((SMMU_MAX_SID) * sizeof(cte_t)));
 
 /*recording the state of the created cb caps*/
-bool_t smmuStateCBTable[SMMU_MAX_CB];
+word_t smmuStateCBTable[SMMU_CB_TABLE_SIZE];
 /* CNode containing the vspace root cap that is assigned to sids*/
 cte_t smmuStateCBNode[BIT(SMMU_CB_CNODE_SLOT_BITS)] ALIGN(BIT(SMMU_CB_CNODE_SLOT_BITS + seL4_SlotBits));
 compile_assert(smmuStateCBCNodeSize, sizeof(smmuStateCBNode) >= ((SMMU_MAX_CB) * sizeof(cte_t)));
@@ -125,7 +125,7 @@ compile_assert(smmuStateCBCNodeSize, sizeof(smmuStateCBNode) >= ((SMMU_MAX_CB) *
 asid_t smmuStateCBAsidTable[SMMU_MAX_CB];
 #endif
 
-#ifdef ARM_BASE_CP14_SAVE_AND_RESTORE
+#ifdef CONFIG_HARDWARE_DEBUG_API
 /* Null state for the Debug coprocessor's break/watchpoint registers */
 user_breakpoint_state_t armKSNullBreakpointState;
-#endif /* ARM_BASE_CP14_SAVE_AND_RESTORE */
+#endif /* CONFIG_HARDWARE_DEBUG_API */

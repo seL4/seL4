@@ -56,10 +56,22 @@
 #define CNTHP_CVAL " p15, 6, %Q0, %R0, c14   " /* 64-bit RW PL2 Physical Timer CompareValue register */
 #define PMUSERENR  " p15, 0,  %0,  c9, c14, 0" /* 32-bit RW PMU PL0 enable */
 #define ID_DFR0    " p15, 0,  %0,  c0,  c1, 2" /* 32-bit RO Debug feature register */
+#define ID_PFR0    " p15, 0,  %0,  c0,  c1, 0" /* 32-bit RO Processor feature register 0 */
 #define ID_PFR1    " p15, 0,  %0,  c0,  c1, 1" /* 32-bit RO CPU feature register */
+#define TEECR      " p14, 6,  %0,  c0,  c0, 0" /* 32-bit RW ThumbEE configuration register */
+#define TEEHBR     " p14, 6,  %0,  c1,  c0, 0" /* 32-bit RW ThumbEE handler base register */
+#define JOSCR      " p14, 7,  %0,  c1,  c0, 0" /* 32-bit RW Jazelle OS control register */
+#define JMCR       " p14, 7,  %0,  c2,  c0, 0" /* 32-bit RW Jazelle main configuration register */
 #define CPACR      " p15, 0,  %0,  c1,  c0, 2" /* 32-bit Architectural Feature Access Control Register */
 #define VMPIDR     " p15, 4,  %0,  c0,  c0, 5" /* 32-bit RW Virtualization Multiprocessor ID Register */
 #define MPIDR      " p15, 0,  %0, c0,  c0, 5"
+#define CSSELR     " p15, 2,  %0,  c0,  c0, 0" /* 32-bit RW Cache Size Selection Register */
+#define VDISR      " p15, 4,  %0, c12,  c1, 1" /* 32-bit RW Virtual Deferred Interrupt Status Register */
+
+/** TLB maintenance CP15 operations **/
+#define TLBIALL    " p15, 0,  %0,  c8,  c7, 0" /* Invalidate entire unified TLB */
+#define TLBIMVA    " p15, 0,  %0,  c8,  c7, 1" /* Invalidate unified TLB by MVA and ASID */
+#define TLBIASID   " p15, 0,  %0,  c8,  c7, 2" /* Invalidate unified TLB by ASID */
 
 /* Use Hypervisor Physical timer */
 #ifdef CONFIG_ARM_HYPERVISOR_SUPPORT
@@ -93,6 +105,13 @@ static inline word_t getProcessorID(void)
     word_t processor_id;
     MRC("p15, 0, %0, c0, c0, 0", processor_id);
     return processor_id;
+}
+
+static inline word_t readCTR(void)
+{
+    word_t ctr;
+    MRC("p15, 0, %0, c0, c0, 1", ctr);
+    return ctr;
 }
 
 
@@ -155,9 +174,30 @@ static inline word_t readTTBR0(void)
     return val;
 }
 
+/* Ignored for verification, because of 64-bit asm block output on 32-bit
+ * architecture. Read op is side-effect free.
+ */
+/** MODIFIES: */
+/** DONT_TRANSLATE */
+static inline word_t readTTBR0high(void)
+{
+    uint64_t ttbr = 0;
+    asm volatile("mrrc p15, 0, %Q0, %R0, c2":"=r"(ttbr):);
+    return (word_t)(ttbr >> 32);
+}
+
 static inline void writeTTBR0(word_t val)
 {
     asm volatile("mcr p15, 0, %0, c2, c0, 0":: "r"(val));
+}
+
+/* Ignored for verification, because of 64-bit input on 32-bit architecture. */
+/** MODIFIES: [*] */
+/** DONT_TRANSLATE */
+static inline void writeTTBR0high(word_t val)
+{
+    uint64_t ttbr = ((uint64_t) val << 32) | readTTBR0();
+    asm volatile("mcrr p15, 0, %Q0, %R0, c2":: "r"(ttbr));
 }
 
 static inline void writeTTBR0Ptr(paddr_t addr)
@@ -175,11 +215,29 @@ static inline word_t readTTBR1(void)
     return val;
 }
 
+/* See readTTBR0high() */
+/** MODIFIES: */
+/** DONT_TRANSLATE */
+static inline word_t readTTBR1high(void)
+{
+    uint64_t ttbr = 0;
+    asm volatile("mrrc p15, 1, %Q0, %R0, c2":"=r"(ttbr):);
+    return (word_t)(ttbr >> 32);
+}
+
 static inline void writeTTBR1(word_t val)
 {
     asm volatile("mcr p15, 0, %0, c2, c0, 1":: "r"(val));
 }
 
+/* See writeTTBR0high() */
+/** MODIFIES: [*] */
+/** DONT_TRANSLATE */
+static inline void writeTTBR1high(word_t val)
+{
+    uint64_t ttbr = ((uint64_t) val << 32) | readTTBR1();
+    asm volatile("mcrr p15, 1, %Q0, %R0, c2":: "r"(ttbr));
+}
 
 static inline word_t readTTBCR(void)
 {
@@ -193,30 +251,69 @@ static inline void writeTTBCR(word_t val)
     asm volatile("mcr p15, 0, %0, c2, c0, 2":: "r"(val));
 }
 
+/* PAR is always a 64-bit register and needs to be context switched, because it
+ * can be written to directly in EL1.
+ *
+ * Ignored for verification, because inline asm formalisation cannot deal
+ * with 64-bit asm block output on 32-bit architectures, nor with two
+ * outputs of the same asm block. Read op is side-effect free.
+ */
+/** MODIFIES: */
+/** DONT_TRANSLATE */
+static inline uint64_t readPAR_64(void)
+{
+    uint64_t val = 0;
+    asm volatile("mrrc p15, 0, %Q0, %R0, c7":"=r"(val):);
+    return val;
+}
+
+/* Ignored for verification, because inline asm formalisation cannot deal
+ * with 64-bit asm block output on 32-bit architectures, nor with two
+ * outputs of the same asm block.
+ */
+/** MODIFIES: [*] */
+/** DONT_TRANSLATE */
+static inline void writePAR_64(uint64_t val)
+{
+    asm volatile("mcrr p15, 0, %Q0, %R0, c7":: "r"(val));
+}
+
+static inline word_t readPARhigh(void)
+{
+    uint64_t par = readPAR_64();
+    return (word_t)(par >> 32);
+}
+
+static inline word_t readPARlow(void)
+{
+    /* use 32-bit read to get only the low bits */
+    word_t val = 0;
+    asm volatile("mrc p15, 0, %0, c7, c4, 0":"=r"(val):);
+    return val;
+}
+
+static inline void writePARhigh(word_t val)
+{
+    uint64_t par_high = (uint64_t) val << 32;
+    uint64_t par_low = readPARlow();
+    writePAR_64(par_high | par_low);
+}
+
+static inline void writePARlow(word_t val)
+{
+    /* avoid read-modify-write by using 32-bit write directly */
+    asm volatile("mcr p15, 0, %0, c7, c4, 0":: "r"(val));
+}
+
 static inline void writeTPIDRURW(word_t reg)
 {
     asm volatile("mcr p15, 0, %0, c13, c0, 2" :: "r"(reg));
-}
-
-static inline word_t readTPIDRURW(void)
-{
-    word_t reg;
-    asm volatile("mrc p15, 0, %0, c13, c0, 2" : "=r"(reg));
-    return reg;
 }
 
 static inline void writeTPIDRURO(word_t reg)
 {
     asm volatile("mcr p15, 0, %0, c13, c0, 3" :: "r"(reg));
 }
-
-static inline word_t readTPIDRURO(void)
-{
-    word_t reg;
-    asm volatile("mrc p15, 0, %0, c13, c0, 3" : "=r"(reg));
-    return reg;
-}
-
 
 static inline void writeTPIDRPRW(word_t reg)
 {
@@ -234,16 +331,6 @@ static inline word_t readTPIDRPRW(void)
 }
 
 #endif
-
-static void arm_save_thread_id(tcb_t *thread)
-{
-    /* TPIDRURW is writeable from EL0 but not with globals frame. */
-    setRegister(thread, TPIDRURW, readTPIDRURW());
-    /* This register is read only from userlevel, but could still be updated
-     * if the thread is running in a higher privilege level with a VCPU attached.
-     */
-    setRegister(thread, TPIDRURO, readTPIDRURO());
-}
 
 static void arm_load_thread_id(tcb_t *thread)
 {
@@ -268,19 +355,6 @@ static inline word_t readDACR(void)
     word_t reg;
     asm volatile("mrc p15, 0, %0, c3, c0, 0" : "=r"(reg));
     return reg;
-}
-
-static inline void setCurrentPD(paddr_t addr)
-{
-    /* Before changing the PD ensure all memory stores have completed */
-    if (config_set(CONFIG_ARM_HYPERVISOR_SUPPORT)) {
-        setCurrentPDPL2(addr);
-    } else {
-        dsb();
-        writeTTBR0Ptr(addr);
-        /* Ensure the PD switch completes before we do anything else */
-        isb();
-    }
 }
 
 static inline void setKernelStack(word_t stack_address)
@@ -310,34 +384,30 @@ static inline word_t getHWCPUID(void)
 static inline void invalidateLocalTLB(void)
 {
     dsb();
-    asm volatile("mcr p15, 0, %0, c8, c7, 0" : : "r"(0));
+    MCR(TLBIALL, 0);
     dsb();
     isb();
 }
 
+#ifndef CONFIG_ARM_HYPERVISOR_SUPPORT
+/* In hyp mode, hw_asid_t is a stage 2 VMID and these two operations are
+ * provided by armv/tlb.h instead. */
 static inline void invalidateLocalTLB_ASID(hw_asid_t hw_asid)
 {
-    if (config_set(CONFIG_ARM_HYPERVISOR_SUPPORT)) {
-        invalidateLocalTLB();
-    } else {
-        dsb();
-        asm volatile("mcr p15, 0, %0, c8, c7, 2" : : "r"(hw_asid));
-        dsb();
-        isb();
-    }
+    dsb();
+    MCR(TLBIASID, hw_asid);
+    dsb();
+    isb();
 }
 
 static inline void invalidateLocalTLB_VAASID(word_t mva_plus_asid)
 {
-    if (config_set(CONFIG_ARM_HYPERVISOR_SUPPORT)) {
-        invalidateLocalTLB();
-    } else {
-        dsb();
-        asm volatile("mcr p15, 0, %0, c8, c7, 1" : : "r"(mva_plus_asid));
-        dsb();
-        isb();
-    }
+    dsb();
+    MCR(TLBIMVA, mva_plus_asid);
+    dsb();
+    isb();
 }
+#endif /* !CONFIG_ARM_HYPERVISOR_SUPPORT */
 
 void lockTLBEntry(vptr_t vaddr);
 
@@ -395,15 +465,19 @@ static inline void invalidateByVA_I(vptr_t vaddr, paddr_t paddr)
     isb();
 }
 
-/* I-Cache invalidate all to PoU (L2 cache) (v6/v7 common) */
+/* I-Cache invalidate all to PoU (L2 cache) (v6/v7 common)
+ * On SMP, invalidate all cores in the Inner Shareable domain. */
 static inline void invalidate_I_PoU(void)
 {
 #ifdef CONFIG_ARM_CORTEX_A8
     /* Erratum 586324 -- perform a dummy cached load before flushing. */
     asm volatile("ldr r0, [sp]" : : : "r0");
 #endif
+#ifdef CONFIG_ENABLE_SMP_SUPPORT
+    asm volatile("mcr p15, 0, %0, c7, c1, 0" : : "r"(0));
+#else
     asm volatile("mcr p15, 0, %0, c7, c5, 0" : : "r"(0));
-    isb();
+#endif
 }
 
 /* D-Cache clean & invalidate to PoC (v6/v7 common) */
@@ -552,6 +626,18 @@ static inline word_t getACTLR(void)
 static inline void setACTLR(word_t actlr)
 {
     asm volatile("mcr p15, 0, %0, c1, c0, 1" :: "r"(actlr));
+}
+
+static inline word_t getCPACR(void)
+{
+    word_t cpacr;
+    MRC(CPACR, cpacr);
+    return cpacr;
+}
+
+static inline void setCPACR(word_t cpacr)
+{
+    MCR(CPACR, cpacr);
 }
 
 void arch_clean_invalidate_caches(void);

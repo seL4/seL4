@@ -53,6 +53,13 @@ static inline word_t getProcessorID(void)
     return processor_id;
 }
 
+static inline word_t readCTR(void)
+{
+    word_t ctr;
+    MRS("ctr_el0", ctr);
+    return ctr;
+}
+
 static inline word_t readSystemControlRegister(void)
 {
     word_t scr;
@@ -82,23 +89,9 @@ static inline void writeTPIDR_EL0(word_t reg)
     MSR("tpidr_el0", reg);
 }
 
-static inline word_t readTPIDR_EL0(void)
-{
-    word_t reg;
-    MRS("tpidr_el0", reg);
-    return reg;
-}
-
 static inline void writeTPIDRRO_EL0(word_t reg)
 {
     MSR("tpidrro_el0", reg);
-}
-
-static inline word_t readTPIDRRO_EL0(void)
-{
-    word_t reg;
-    MRS("tpidrro_el0", reg);
-    return reg;
 }
 
 static inline void writeTPIDR_EL1(word_t reg)
@@ -111,12 +104,6 @@ static inline word_t readTPIDR_EL1(void)
     word_t reg;
     MRS("tpidr_el1", reg);
     return reg;
-}
-
-static void arm_save_thread_id(tcb_t *thread)
-{
-    setRegister(thread, TPIDR_EL0, readTPIDR_EL0());
-    setRegister(thread, TPIDRRO_EL0, readTPIDRRO_EL0());
 }
 
 static void arm_load_thread_id(tcb_t *thread)
@@ -159,6 +146,26 @@ static inline bool_t checkTCR_EL2(void)
     MRS("tcr_el2", tcr_el2);
 
     return (tcr_el2 == TCR_EL2_DEFAULT);
+}
+
+/* Supported ASID size field of ID_AA64MMFR0_EL1 */
+#define ID_AA64MMFR0_EL1_ASIDBITS(x)  (((x) >> 4) & 0xf)
+#define ID_AA64MMFR0_EL1_ASIDBITS_16  2
+/* Selected ASID size in TCR_EL1 */
+#define TCR_EL1_AS                    BIT(36)
+
+/* For non-hyp AArch64 configs, check that 16-bit ASIDs are supported
+ * and enabled. */
+static inline bool_t check16BitASID(void)
+{
+    word_t id_aa64mmfr0_el1 = 0;
+    word_t tcr_el1 = 0;
+
+    MRS("id_aa64mmfr0_el1", id_aa64mmfr0_el1);
+    MRS("tcr_el1", tcr_el1);
+
+    return ID_AA64MMFR0_EL1_ASIDBITS(id_aa64mmfr0_el1) == ID_AA64MMFR0_EL1_ASIDBITS_16 &&
+           (tcr_el1 & TCR_EL1_AS);
 }
 
 static inline void setCurrentKernelVSpaceRoot(ttbr_t ttbr)
@@ -306,7 +313,6 @@ static inline void invalidate_I_PoU(void)
 #else
     asm volatile("ic iallu");
 #endif
-    isb();
 }
 
 static inline void cleanInvalByVA(vptr_t vaddr, paddr_t paddr)
@@ -377,5 +383,18 @@ void arch_clean_invalidate_L1_caches(word_t type);
 
 static inline paddr_t addressTranslateS1(vptr_t vaddr)
 {
-    return ats1e1r(vaddr);
+    word_t result;
+    UNUSED word_t saved_par;
+
+    if (config_set(CONFIG_ARM_HYPERVISOR_SUPPORT)) {
+        MRS("par_el1", saved_par);
+    }
+
+    result = ats1e1r(vaddr);
+
+    if (config_set(CONFIG_ARM_HYPERVISOR_SUPPORT)) {
+        MSR("par_el1", saved_par);
+    }
+
+    return result;
 }

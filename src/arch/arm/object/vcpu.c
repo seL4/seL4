@@ -10,8 +10,6 @@
 
 #include <arch/object/vcpu.h>
 #include <armv/vcpu.h>
-#include <arch/machine/debug.h> /* Arch_debug[A/Di]ssociateVCPUTCB() */
-#include <arch/machine/debug_conf.h>
 #include <drivers/timer/arm_generic.h>
 #include <plat/platform_gen.h> /* Ensure correct GIC header is included */
 
@@ -41,7 +39,7 @@ static void vcpu_save(vcpu_t *vcpu, bool_t active)
     if (active) {
         vcpu_save_reg(vcpu, seL4_VCPUReg_SCTLR);
         vcpu->vgic.hcr = get_gic_vcpu_ctrl_hcr();
-        save_virt_timer(vcpu);
+        disable_virt_timer(vcpu);
     }
 
     /* Store GIC VCPU control state */
@@ -111,7 +109,8 @@ void VPPIEvent(irq_t irq)
      * budget check that happens early in the handleInterruptEntry.
      *
      * If the current thread does *not* have budget, as indicated by its
-     * presence in the release queue, this interrupt is ignored for now.
+     * presence in either the scheduling or release queue, this interrupt
+     * is ignored for now.
      * As it is a level-triggered interrupt it shall be re-raised
      * (and not lost).
      *
@@ -119,7 +118,8 @@ void VPPIEvent(irq_t irq)
      * our timeslice having ended, and we have a timeout fault handler for
      * this thread, we do not want to overwrite that with our VCPU fault.
      */
-    if (!isSchedulable(NODE_STATE(ksCurThread))) {
+    if (thread_state_get_tcbQueued(NODE_STATE(ksCurThread)->tcbState) ||
+        !isSchedulable(NODE_STATE(ksCurThread))) {
         return;
     }
 #endif
@@ -146,7 +146,8 @@ void VGICMaintenance(void)
 
 #ifdef CONFIG_KERNEL_MCS
     /* See VPPIEvent for details on this check. */
-    if (!isSchedulable(NODE_STATE(ksCurThread))) {
+    if (thread_state_get_tcbQueued(NODE_STATE(ksCurThread)->tcbState) ||
+        !isSchedulable(NODE_STATE(ksCurThread))) {
         return;
     }
 #endif
@@ -222,8 +223,8 @@ void VGICMaintenance(void)
 void vcpu_init(vcpu_t *vcpu)
 {
     armv_vcpu_init(vcpu);
-    /* GICH VCPU interface control */
-    vcpu->vgic.hcr = VGIC_HCR_EN;
+    /* GICH VCPU interface control. Trap VCPU access to Group 0 registers on GICv3. */
+    vcpu->vgic.hcr = VGIC_HCR_EN | VGIC_HCR_TALL0;
 #ifdef CONFIG_VTIMER_UPDATE_VOFFSET
     /* Virtual Timer interface */
     vcpu->virtTimer.last_pcount = 0;
@@ -242,9 +243,6 @@ void vcpu_switch(vcpu_t *new)
             ARCH_NODE_STATE(armHSVCPUActive) = true;
         } else if (unlikely(ARCH_NODE_STATE(armHSVCPUActive))) {
             /* leave the current VCPU state loaded, but disable vgic and mmu */
-#ifdef ARM_HYP_CP14_SAVE_AND_RESTORE_VCPU_THREADS
-            saveAllBreakpointState(ARCH_NODE_STATE(armHSCurVCPU)->vcpuTCB);
-#endif
             vcpu_disable(ARCH_NODE_STATE(armHSCurVCPU));
             ARCH_NODE_STATE(armHSVCPUActive) = false;
         }
@@ -312,9 +310,6 @@ void dissociateVCPUTCB(vcpu_t *vcpu, tcb_t *tcb)
     }
     tcb->tcbArch.tcbVCPU = NULL;
     vcpu->vcpuTCB = NULL;
-#ifdef ARM_HYP_CP14_SAVE_AND_RESTORE_VCPU_THREADS
-    Arch_debugDissociateVCPUTCB(tcb);
-#endif
 
     /* sanitize the CPSR as without a VCPU a thread should only be in user mode */
 #ifdef CONFIG_ARCH_AARCH64
@@ -475,12 +470,6 @@ exception_t decodeVCPUInjectIRQ(cap_t cap, word_t length, word_t *buffer)
         current_syscall_error.rangeErrorMax = gic_vcpu_num_list_regs - 1;
         current_syscall_error.invalidArgumentNumber = 4;
         current_syscall_error.type = seL4_RangeError;
-        return EXCEPTION_SYSCALL_ERROR;
-    }
-    /* LR index is in use */
-    if (virq_get_virqType(vcpu->vgic.lr[index]) == virq_virq_active) {
-        userError("VGIC List register in use.");
-        current_syscall_error.type = seL4_DeleteFirst;
         return EXCEPTION_SYSCALL_ERROR;
     }
     virq_t virq = virq_virq_pending_new(group, priority, 1, vid);
