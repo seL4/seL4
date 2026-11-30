@@ -90,7 +90,7 @@ static inline uint64_t sgir_word_from_args(word_t irq, word_t target)
 
 /* Wait for completion of a distributor change */
 /** DONT_TRANSLATE */
-static uint32_t gicv3_do_wait_for_rwp(volatile uint32_t *ctlr_addr)
+static uint32_t gicv3_do_wait_for_rwp(volatile uint32_t *ctlr_addr, uint32_t rwp_mask)
 {
     uint32_t val;
     bool_t waiting = true;
@@ -102,7 +102,7 @@ static uint32_t gicv3_do_wait_for_rwp(volatile uint32_t *ctlr_addr)
 
     /* Check the value before reading the generic timer */
     val = *ctlr_addr;
-    if (!(val & GICD_CTLR_RWP)) {
+    if (!(val & rwp_mask)) {
         return 0;
     }
     SYSTEM_READ_64(CNT_CT, gpt_cnt_tval);
@@ -117,7 +117,7 @@ static uint32_t gicv3_do_wait_for_rwp(volatile uint32_t *ctlr_addr)
             ret = 1;
             waiting = false;
 
-        } else if (!(val & GICD_CTLR_RWP)) {
+        } else if (!(val & rwp_mask)) {
             ret = 0;
             waiting = false;
         }
@@ -127,12 +127,12 @@ static uint32_t gicv3_do_wait_for_rwp(volatile uint32_t *ctlr_addr)
 
 static void gicv3_dist_wait_for_rwp(void)
 {
-    gicv3_do_wait_for_rwp(&gic_dist->ctlr);
+    gicv3_do_wait_for_rwp(&gic_dist->ctlr, GICD_CTLR_RWP);
 }
 
 static void gicv3_redist_wait_for_rwp(void)
 {
-    gicv3_do_wait_for_rwp(&gic_rdist_map[CURRENT_CPU_INDEX()]->ctlr);
+    gicv3_do_wait_for_rwp(&gic_rdist_map[CURRENT_CPU_INDEX()]->ctlr, GICR_CTLR_RWP);
 }
 
 static void gicv3_enable_sre(void)

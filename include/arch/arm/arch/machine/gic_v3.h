@@ -57,6 +57,14 @@
 #define GICD_CTLR_ARE_NS             BIT(4)
 #define GICD_CTLR_ENABLE_G1NS        BIT(1)
 
+/*
+ * The GICR_CTLR redistributor control register (per IHI0069) reports register
+ * write pending using bit 3 (unlike the distributor which uses bit 31). Polling
+ * the distributor's bit 31 when waiting on a redistributor would never observe
+ * the write completing, so a distinct mask is required.
+ */
+#define GICR_CTLR_RWP                BIT(3)
+
 #define GICD_IROUTER_SPI_MODE_ANY    BIT(31)
 
 #define GICD_TYPE_LINESNR 0x01f
