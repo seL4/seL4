@@ -298,11 +298,7 @@
 #define SMMU_TLB_SYNC_MASK                   0xffffffff
 
 /*TLB sync status used in SMMU_sTLBGSTATUS and SMMU_CBn_TLBSTATUS*/
-#define TLBSTATUS_GSACTIVE                  BIT(0)
-/*the kernel loops N times before declear a TLB invalidation failure*/
-#define TLBSYNC_LOOP                         1000
-
-
+#define TLBSTATUS_ACTIVE                     BIT(0)
 
 /*SMMU_CBARn*/
 #define CBARn_TYPE_SET(v)                     ((v) << 16)

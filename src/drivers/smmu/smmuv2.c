@@ -78,17 +78,16 @@ static inline void smmu_write_reg64(pptr_t base, uint32_t index, uint64_t val)
     *(volatile uint64_t *)(base + index) = val;
 }
 
-static void smmu_tlb_sync(pptr_t base, uint32_t sync, uint32_t status)
+static void smmu_global_tlb_sync(void)
 {
-    int count = 0;
-    smmu_write_reg32(base, sync, SMMU_TLB_SYNC_MASK);
-    while (count < TLBSYNC_LOOP) {
-        /*pulling the active flag, reading the TLB command state.*/
-        if (!(smmu_read_reg32(base, status) & TLBSTATUS_GSACTIVE)) {
-            break;
-        }
-        count++;
-    }
+    smmu_write_reg32(SMMU_GR0_PPTR, SMMU_sTLBGSYNC, SMMU_TLB_SYNC_MASK);
+    while (smmu_read_reg32(SMMU_GR0_PPTR, SMMU_sTLBGSTATUS) & TLBSTATUS_ACTIVE);
+}
+
+static void smmu_cb_tlb_sync(unsigned int cb)
+{
+    smmu_write_reg32(SMMU_CBn_BASE_PPTR(cb), SMMU_CBn_TLBSYNC, SMMU_TLB_SYNC_MASK);
+    while (smmu_read_reg32(SMMU_CBn_BASE_PPTR(cb), SMMU_CBn_TLBSTATUS) & TLBSTATUS_ACTIVE);
 }
 
 static inline uint32_t smmu_obs_size_to_bits(uint32_t size)
@@ -379,7 +378,7 @@ BOOT_CODE  static void smmu_dev_reset(void)
     smmu_write_reg32(SMMU_GR0_PPTR, SMMU_TLBIALLNSNH, SMMU_TLB_INVALL_MASK);
 
     /*sync above issued TLB operations*/
-    smmu_tlb_sync(SMMU_GR0_PPTR, SMMU_sTLBGSYNC, SMMU_sTLBGSTATUS);
+    smmu_global_tlb_sync();
 
     reg = smmu_read_reg32(SMMU_GR0_PPTR, SMMU_sCR0);
     /*enable global fault reporting*/
@@ -656,7 +655,7 @@ void smmu_tlb_invalidate_all(void)
     smmu_write_reg32(SMMU_GR0_PPTR, SMMU_TLBIALLNSNH, SMMU_TLB_INVALL_MASK);
 #endif
     /*syn above TLB operations*/
-    smmu_tlb_sync(SMMU_GR0_PPTR, SMMU_sTLBGSYNC, SMMU_sTLBGSTATUS);
+    smmu_global_tlb_sync();
 }
 
 void smmu_tlb_invalidate_cb(int cb, asid_t asid)
@@ -667,12 +666,12 @@ void smmu_tlb_invalidate_cb(int cb, asid_t asid)
      * context bnak number.*/
     uint32_t reg = TLBIVMID_SET(cb);
     smmu_write_reg32(SMMU_GR0_PPTR, SMMU_TLBIVMID, reg);
-    smmu_tlb_sync(SMMU_GR0_PPTR, SMMU_sTLBGSYNC, SMMU_sTLBGSTATUS);
+    smmu_global_tlb_sync();
 #else
     /*stage 1*/
     uint32_t reg = CBn_TLBIASID_SET(asid);
     smmu_write_reg32(SMMU_CBn_BASE_PPTR(cb), SMMU_CBn_TLBIASID, reg);
-    smmu_tlb_sync(SMMU_CBn_BASE_PPTR(cb), SMMU_CBn_TLBSYNC, SMMU_CBn_TLBSTATUS);
+    smmu_cb_tlb_sync(cb);
 #endif
 }
 
@@ -684,12 +683,12 @@ void smmu_tlb_invalidate_cb_va(int cb, asid_t asid, vptr_t vaddr)
     * associated with the given IPA*/
     uint64_t reg = CBn_TLBIIPAS2_SET(vaddr);
     smmu_write_reg64(SMMU_CBn_BASE_PPTR(cb), SMMU_CBn_TLBIIPAS2, reg);
-    smmu_tlb_sync(SMMU_CBn_BASE_PPTR(cb), SMMU_CBn_TLBSYNC, SMMU_CBn_TLBSTATUS);
+    smmu_cb_tlb_sync(cb);
 #else
     /*stage 1*/
     uint64_t reg = CBn_TLBIVA_SET(asid, vaddr);
     smmu_write_reg64(SMMU_CBn_BASE_PPTR(cb), SMMU_CBn_TLBIVA, reg);
-    smmu_tlb_sync(SMMU_CBn_BASE_PPTR(cb), SMMU_CBn_TLBSYNC, SMMU_CBn_TLBSTATUS);
+    smmu_cb_tlb_sync(cb);
 #endif
 }
 
