@@ -59,8 +59,8 @@ if(KernelPlatformZynqmp)
     CLK_SHIFT 37u
     KERNEL_WCET 10u
     SMMU drivers/smmu/smmuv2.h
-    MAX_SID 1024
-    MAX_CB 16)
+    SMMU_SID_BITS 10
+    SMMU_CB_BITS 4)
 endif()
 
 add_sources(DEP "KernelPlatformZynqmp" CFILES src/arch/arm/machine/gic_v2.c

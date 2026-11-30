@@ -113,14 +113,12 @@ hw_asid_t armKSNextASID = hwASIDMin;
 /*recording the state of created SID caps*/
 word_t smmuStateSIDTable[SMMU_SID_TABLE_SIZE];
 /* CNode containing the cb_cap that is assigned to sids*/
-cte_t smmuStateSIDNode[BIT(SMMU_SID_CNODE_SLOT_BITS)] ALIGN(BIT(SMMU_SID_CNODE_SLOT_BITS + seL4_SlotBits));
-compile_assert(smmuStateSIDCNodeSize, sizeof(smmuStateSIDNode) >= ((SMMU_MAX_SID) * sizeof(cte_t)));
+cte_t smmuStateSIDNode[SMMU_MAX_SID] ALIGN(BIT(SMMU_SID_BITS + seL4_SlotBits));
 
 /*recording the state of the created cb caps*/
 word_t smmuStateCBTable[SMMU_CB_TABLE_SIZE];
 /* CNode containing the vspace root cap that is assigned to sids*/
-cte_t smmuStateCBNode[BIT(SMMU_CB_CNODE_SLOT_BITS)] ALIGN(BIT(SMMU_CB_CNODE_SLOT_BITS + seL4_SlotBits));
-compile_assert(smmuStateCBCNodeSize, sizeof(smmuStateCBNode) >= ((SMMU_MAX_CB) * sizeof(cte_t)));
+cte_t smmuStateCBNode[SMMU_MAX_CB] ALIGN(BIT(SMMU_CB_BITS + seL4_SlotBits));
 /*recording the context bank to ASID relationship*/
 asid_t smmuStateCBAsidTable[SMMU_MAX_CB];
 #endif

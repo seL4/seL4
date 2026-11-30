@@ -32,10 +32,8 @@ enum IRQConstants {
 #if (defined(CONFIGURE_SMMU) && defined(CONFIG_ARM_SMMU))
 #include CONFIGURE_SMMU
 
-#define SMMU_MAX_SID  @CONFIGURE_MAX_SID@
-#define SMMU_MAX_CB  @CONFIGURE_MAX_CB@
-
-compile_assert(SMMU_MAX_SID_power_of_two, !(SMMU_MAX_SID & (SMMU_MAX_SID - 1)));
+#define SMMU_SID_BITS @CONFIGURE_SMMU_SID_BITS@
+#define SMMU_CB_BITS  @CONFIGURE_SMMU_CB_BITS@
 
 #endif
 
