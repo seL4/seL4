@@ -634,6 +634,10 @@ Fault status register (FSR). Contains information about the cause of the fault. 
 \caption{\label{tbl:vm_fault_result_arm} VM Fault outcome on all architectures.}
 \end{table}
 
+On RISC-V, \ipcbloc{seL4\_VMFault\_FSR} does not necessarily contain the
+original \texttt{scause} value. Page faults and access faults are mapped to
+the same FSR value for each operation (1 for an instruction fetch, 5 for a
+load, and 7 for a store).
 
 \subsection{Arm Virtualisation Faults}
 \label{sec:arm-virt-fault}
