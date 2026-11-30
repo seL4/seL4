@@ -204,7 +204,7 @@ BOOT_CODE static void smmu_config_prob(void)
         smmu_dev_knowledge.trans_op = true;
     }
     /*AARCH32 translation format support*/
-    field = IDR0_PTFS_VAL(reg & IDR0_PTFS);
+    field = IDR0_PTFS_VAL(reg);
     if (field == PTFS_AARCH32S_AARCH32L) {
         smmu_dev_knowledge.supported_fmt |= AARCH32L_FMT;
         smmu_dev_knowledge.supported_fmt |= AARCH32S_FMT;
@@ -216,7 +216,7 @@ BOOT_CODE static void smmu_config_prob(void)
     /*number of context fault interrupts
     * However, in smmuv2, each context bank has dedicated interrupt pin
     * hence no requirement to specify implemented interrupts here.*/
-    smmu_dev_knowledge.num_cfault_ints = IDR0_NUMIRPT_VAL(reg & IDR0_NUMIRPT);
+    smmu_dev_knowledge.num_cfault_ints = IDR0_NUMIRPT_VAL(reg);
     /*coherent translation table walk*/
     if (reg & IDR0_CTTW) {
         smmu_dev_knowledge.cotable_walk = true;
@@ -226,7 +226,7 @@ BOOT_CODE static void smmu_config_prob(void)
         smmu_dev_knowledge.broadcast_tlb = true;
     }
     /*number of stream IDs*/
-    smmu_dev_knowledge.num_stream_ids = (1 << IDR0_NUMSIDB_VAL(reg & IDR0_NUMSIDB)) - 1;
+    smmu_dev_knowledge.num_stream_ids = (1 << IDR0_NUMSIDB_VAL(reg)) - 1;
     /*number of stream mapping register groups*/
     smmu_dev_knowledge.num_stream_map_groups = reg & IDR0_NUMSMRG;
 
@@ -239,10 +239,10 @@ BOOT_CODE static void smmu_config_prob(void)
         smmu_dev_knowledge.smmu_page_size = SMMU_PAGE_4KB;
     }
     /*smmu num pages, 2^(numdxb + 1)*/
-    field = IDR1_NUMPAGENDXB_VAL(reg & IDR1_NUMPAGENDXB);
+    field = IDR1_NUMPAGENDXB_VAL(reg);
     smmu_dev_knowledge.smmu_num_pages = 1 << (field + 1);
     /*num of stage 2 context banks*/
-    smmu_dev_knowledge.num_s2_cbanks = IDR1_NUMS2CB_VAL(reg & IDR1_NUMS2CB);
+    smmu_dev_knowledge.num_s2_cbanks = IDR1_NUMS2CB_VAL(reg);
     /*total num of context banks*/
     smmu_dev_knowledge.num_cbanks = reg & IDR1_NUMCB;
     /*calculate the context bank base*/
@@ -269,11 +269,11 @@ BOOT_CODE static void smmu_config_prob(void)
         smmu_dev_knowledge.supported_fmt |= TRANS_PAGES_4KB;
     }
     /*UBS virtual address size*/
-    smmu_dev_knowledge.va_bits = smmu_ubs_size_to_bits(IDR2_UBS_VAL(reg & IDR2_UBS));
+    smmu_dev_knowledge.va_bits = smmu_ubs_size_to_bits(IDR2_UBS_VAL(reg));
     /*OAS*/
-    smmu_dev_knowledge.pa_bits = smmu_obs_size_to_bits(IDR2_OAS_VAL(reg & IDR2_OAS));
+    smmu_dev_knowledge.pa_bits = smmu_obs_size_to_bits(IDR2_OAS_VAL(reg));
     /*IAS*/
-    smmu_dev_knowledge.ipa_bits = smmu_obs_size_to_bits(reg & IDR2_IAS);
+    smmu_dev_knowledge.ipa_bits = smmu_obs_size_to_bits(IDR2_IAS_VAL(reg));
 }
 
 BOOT_CODE static void smmu_config_print(void)
@@ -346,7 +346,7 @@ BOOT_CODE  static void smmu_dev_reset(void)
 
     /*special init requested by the smmu-500: start*/
     reg = smmu_read_reg32(SMMU_GR0_PPTR, SMMU_IDR7);
-    major = IDR7_MAJOR_VAL(reg & IDR7_MAJOR);
+    major = IDR7_MAJOR_VAL(reg);
     /*init the auxiliary configuration register*/
     reg = smmu_read_reg32(SMMU_GR0_PPTR, SMMU_sACR);
     /*unlock the write access to SMMU_CBn_ACTLR,

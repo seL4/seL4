@@ -29,7 +29,7 @@
 #define SMMU_GID_PADDR(page_size)               ((SMMU_GR0_PADDR) + 2 * (page_size))
 #define SMMU_PM_PADDR(page_size)                ((SMMU_GR0_PADDR) + 3 * (page_size))
 #define SMMU_SSD_PADDR(page_size)               ((SMMU_GR0_PADDR) + 4 * (page_size))
-#define SMMU_CBn_PADDR(cb_base, n ,page_size)   ((cb_base) + n * (page_size))
+#define SMMU_CBn_PADDR(cb_base, n, page_size)   ((cb_base) + (n) * (page_size))
 
 /* SMMU's virtual address space layout in kernel address space,
  * mapped by boot code.*/
@@ -168,15 +168,12 @@
 #define IDR0_NTS                                 BIT(28)
 #define IDR0_SMS                                 BIT(27)
 #define IDR0_ATOSNS                              BIT(26)
-#define IDR0_PTFS                                (0x3 << 24)
-#define IDR0_PTFS_VAL(v)                         ((v) >> 24)
-#define IDR0_NUMIRPT                             (0xff << 16)
-#define IDR0_NUMIRPT_VAL(v)                      ((v) >> 16)
+#define IDR0_PTFS_VAL(v)                         (((v) >> 24) & 0x3)
+#define IDR0_NUMIRPT_VAL(v)                      (((v) >> 16) & 0xff)
 #define IDR0_EXSMRGS                             BIT(15)
 #define IDR0_CTTW                                BIT(14)
 #define IDR0_BTM                                 BIT(13)
-#define IDR0_NUMSIDB                             (0xf << 9)
-#define IDR0_NUMSIDB_VAL(v)                      ((v) >> 9)
+#define IDR0_NUMSIDB_VAL(v)                      (((v) >> 9) & 0xf)
 #define IDR0_EXIDS                               BIT(8)
 #define IDR0_NUMSMRG                             0xff
 
@@ -187,11 +184,9 @@
 
 /*SMMU_IDR1 (read only) read mask*/
 #define IDR1_PAGESIZE                            BIT(31)
-#define IDR1_NUMPAGENDXB                         (0x7 << 28)
-#define IDR1_NUMPAGENDXB_VAL(v)                  ((v) >> 28)
+#define IDR1_NUMPAGENDXB_VAL(v)                  (((v) >> 28) & 0x7)
 #define IDR1_HAFDBS                              (0x3 << 24)
-#define IDR1_NUMS2CB                             (0xff << 16)
-#define IDR1_NUMS2CB_VAL(v)                      ((v) >> 16)
+#define IDR1_NUMS2CB_VAL(v)                      (((v) >> 16) & 0xff)
 #define IDR1_SMCD                                 BIT(15)
 #define IDR1_SSDTP                               (0x3 << 12)
 #define IDR1_NUMSSDNDXB                          (0xf << 8)
@@ -202,11 +197,9 @@
 #define IDR2_PTFSV8_64                           BIT(14)
 #define IDR2_PTFSV8_16                           BIT(13)
 #define IDR2_PTFSV8_4                            BIT(12)
-#define IDR2_UBS                                 (0xf << 8)
-#define IDR2_UBS_VAL(v)                          ((v) >> 8)
-#define IDR2_OAS                                 (0xf << 4)
-#define IDR2_OAS_VAL(v)                          ((v) >> 4)
-#define IDR2_IAS                                 0xf
+#define IDR2_UBS_VAL(v)                          (((v) >> 8) & 0xf)
+#define IDR2_OAS_VAL(v)                          (((v) >> 4) & 0xf)
+#define IDR2_IAS_VAL(v)                          ((v) & 0xf)
 
 /*OAS bits*/
 #define IDR2_OAS_32                                   0x0
@@ -225,8 +218,7 @@
 #define IDR2_IAS_48                                   0x5
 
 /*SMMU_IDR7*/
-#define IDR7_MAJOR                             (0xf << 4)
-#define IDR7_MAJOR_VAL(v)                      ((v) >> 4)
+#define IDR7_MAJOR_VAL(v)                      (((v) >> 4) & 0xf)
 #define IDR7_MINOR                             (0xf)
 
 /*SMMU_sGFSR r/w bit mask, write 1 to clear*/
