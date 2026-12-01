@@ -21,21 +21,21 @@ static inline void arch_c_exit_hook(void)
 void VISIBLE NORETURN restore_user_context(void);
 
 void c_handle_syscall(word_t cptr, word_t msgInfo, syscall_t syscall)
-VISIBLE SECTION(".vectors.text");
+VISIBLE NORETURN SECTION(".vectors.text");
 
 #ifdef CONFIG_FASTPATH
 void c_handle_fastpath_call(word_t cptr, word_t msgInfo)
-VISIBLE SECTION(".vectors.text");
+VISIBLE NORETURN SECTION(".vectors.text");
 
 void c_handle_fastpath_signal(word_t cptr, word_t msgInfo)
-VISIBLE SECTION(".vectors.text");
+VISIBLE NORETURN SECTION(".vectors.text");
 
 #ifdef CONFIG_KERNEL_MCS
 void c_handle_fastpath_reply_recv(word_t cptr, word_t msgInfo, word_t reply)
 #else
 void c_handle_fastpath_reply_recv(word_t cptr, word_t msgInfo)
 #endif
-VISIBLE SECTION(".vectors.text");
+VISIBLE NORETURN SECTION(".vectors.text");
 #endif
 
 void c_handle_interrupt(void)
