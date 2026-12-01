@@ -6,9 +6,14 @@
 
 #pragma once
 
+#include <config.h>
 #include <types.h>
+#include <util.h>
 #include <plat/machine.h>
 #include <arch/types.h>
+
+/* See ioapic.c. Declared here so that MODIFIES annotations in headers can use it. */
+extern uint32_t ioredtbl_state[ioapicIRQLines * MAX(1, CONFIG_MAX_NUM_IOAPIC)];
 
 void ioapic_init(uint32_t num_nodes, cpu_id_t *cpu_list, uint32_t num_ioapic);
 void ioapic_mask(bool_t mask, uint32_t ioapic, uint32_t pin);
