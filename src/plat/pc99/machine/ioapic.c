@@ -45,7 +45,7 @@
  * ioapicIRQLines is the upper bound on the number of lines
  * per IOAPIC.
  */
-static uint32_t ioredtbl_state[ioapicIRQLines * MAX(1, CONFIG_MAX_NUM_IOAPIC)];
+uint32_t ioredtbl_state[ioapicIRQLines * MAX(1, CONFIG_MAX_NUM_IOAPIC)];
 /*
  * The number of IRQ lines for each IOAPIC
  */
