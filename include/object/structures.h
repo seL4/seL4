@@ -383,14 +383,22 @@ struct sched_context {
 };
 
 struct reply {
-    /* TCB pointed to by this reply object. This pointer reflects two possible relations, depending
-     * on the thread state.
+    /* TCB pointed to by this reply object (replyTCBPtr) plus grant right (replyCanGrant).
+     *
+     * The TCB pointer reflects two possible relations, depending on the thread state.
      *
      * ThreadState_BlockedOnReply: this tcb is the caller that is blocked on this reply object,
      * ThreadState_BlockedOnRecv: this tcb is the callee blocked on an endpoint with this reply object.
      *
-     * The back pointer for this TCB is stored in the thread state.*/
-    tcb_t *replyTCB;
+     * The back pointer for this TCB is stored in the thread state.
+     *
+     * If replyTCBPtr is non-NULL, then replyCanGrant indicates whether there was a grant right on
+     * the receiver's endpoint cap when the receiver called receiveIPC with a capability to this
+     * reply. This is the case whether replyTCBPtr indicates the receiver waiting for a caller, or
+     * a caller waiting for a reply. The value of replyCanGrant is undefined when replyTCBPtr is
+     * NULL. In order to grant through a reply, the replier must have had a grant right on the
+     * endpoint cap used to receive the call. */
+    reply_tcb_t replyTCB;
 
     /* A scheduling context, if this reply object is the head of the call chain
        (the last caller before the server) of that scheduling context, and NULL otherwise. */

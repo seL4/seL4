@@ -51,9 +51,14 @@ block notification_cap {
 block reply_cap {
     field capReplyPtr 32
 
-    padding 27
-    field capReplyCanGrant 1
+    padding 28
     field capType 4
+}
+
+-- The TCB pointer in a reply object plus the grant right of the reply object.
+block reply_tcb(replyTCBPtr, replyCanGrant) {
+    field_high replyTCBPtr 31
+    field replyCanGrant 1
 }
 
 #else
