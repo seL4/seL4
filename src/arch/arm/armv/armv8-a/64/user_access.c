@@ -32,6 +32,7 @@ static void check_export_pmu(void)
 #else
     MSR("PMUSERENR_EL0", 0);
 #endif
+    /* No ISB because we rely on context switch for synchronisation */
 }
 
 static void check_export_arch_timer(void)
@@ -61,6 +62,7 @@ static void check_export_arch_timer(void)
 #endif /* CONFIG_EXPORT_PTMR_USER */
     MSR("CNTHCTL_EL2", val);
 #endif /* CONFIG_ARM_HYPERVISOR_SUPPORT */
+    /* No ISB because we rely on context switch for synchronisation */
 }
 
 static inline bool_t pmu_present(void)
