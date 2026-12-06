@@ -65,8 +65,8 @@ bytes on 32-bit architectures and 32 bytes on 64-bit architectures.
 Like any other object, a \obj{CNode} must be created by calling
 \apifunc{seL4\_Untyped\_Retype}{untyped_retype} on an appropriate
 amount of untyped memory (see \autoref{sec:object_sizes}).  The caller
-must therefore have a capability to untyped memory with at least the size
-of a CSpace as well as
+must therefore have access to untyped memory sufficient for all
+\obj{CNode}s required for the CSpace being constructed, as well as
 enough free capability slots available in existing \obj{CNode}s for
 the \apifunc{seL4\_Untyped\_Retype}{untyped_retype} invocation to
 succeed.
