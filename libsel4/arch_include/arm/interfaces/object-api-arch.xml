@@ -458,7 +458,7 @@
             <description>
                 Together with a capability to <texttt text="Untyped Memory"/>, which is passed as an argument,
                 create an <texttt text="ASID Pool"/>. The untyped capability must represent a
-                4K memory object. This will create an ASID pool with enough space for 1024 VSpaces.
+                4K memory object. The ASID pool has <texttt text="LIBSEL4_BIT(seL4_ASIDPoolIndexBits)"/> entries.
             </description>
             <param dir="in" name="untyped" type="seL4_Untyped"
             description="Capability to an untyped memory object that will become the pool. Must be 4K bytes."/>
@@ -506,7 +506,7 @@
         </method>
     </interface>
     <interface name="seL4_ARM_ASIDPool" manual_name="ASID Pool"
-        cap_description="The ASID pool which is being assigned to. Must not be full. Each ASID pool can contain 1024 entries.">
+        cap_description="The ASID pool which is being assigned to. Must not be full.">
         <method id="ARMASIDPoolAssign" name="Assign" manual_label="asidpool_assign"
             manual_name="ASID Pool Assign">
             <brief>
