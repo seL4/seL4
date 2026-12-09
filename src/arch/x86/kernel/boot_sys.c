@@ -461,20 +461,21 @@ static BOOT_CODE bool_t try_boot_sys(void)
 
     /* calculate final location of userland images */
     ui_p_regs.start = boot_state.ki_p_reg.end;
-    ui_p_regs.end = ui_p_regs.start + load_paddr - mods_end_paddr;
+    ui_p_regs.end = ui_p_regs.start + (boot_state.ui_info.p_reg.end - boot_state.ui_info.p_reg.start);
 
     printf(
         "Moving loaded userland images to final location: from=0x%lx to=0x%lx size=0x%lx\n",
-        mods_end_paddr,
+        boot_state.ui_info.p_reg.start,
         ui_p_regs.start,
         ui_p_regs.end - ui_p_regs.start
     );
-    memcpy((void *)ui_p_regs.start, (void *)mods_end_paddr, ui_p_regs.end - ui_p_regs.start);
+    memcpy((void *)ui_p_regs.start, (void *)boot_state.ui_info.p_reg.start,
+           ui_p_regs.end - ui_p_regs.start);
 
     /* adjust p_reg and pv_offset to final load address */
-    boot_state.ui_info.p_reg.start -= mods_end_paddr - ui_p_regs.start;
-    boot_state.ui_info.p_reg.end   -= mods_end_paddr - ui_p_regs.start;
-    boot_state.ui_info.pv_offset   -= mods_end_paddr - ui_p_regs.start;
+    boot_state.ui_info.pv_offset -= boot_state.ui_info.p_reg.start - ui_p_regs.start;
+    boot_state.ui_info.p_reg.start = ui_p_regs.start;
+    boot_state.ui_info.p_reg.end   = ui_p_regs.end;
 
     /* ==== following code corresponds to abstract specification after "select" ==== */
 
