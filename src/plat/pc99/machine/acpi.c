@@ -332,6 +332,11 @@ BOOT_CODE uint32_t acpi_madt_scan(
             acpi_madt_header = (acpi_madt_header_t *)(acpi_madt_mapped + 1);
 
             while ((char *)acpi_madt_header < (char *)acpi_madt_mapped + acpi_madt_mapped->header.length) {
+                if (acpi_madt_header->length < sizeof(*acpi_madt_header)) {
+                    printf("ACPI: MADT entry has invalid length %u, aborting scan\n",
+                           acpi_madt_header->length);
+                    break;
+                }
                 entry_size = MIN(acpi_madt_header->length, MADT_MAX_ENTRY_SIZE);
                 memcpy(madt_entry, acpi_madt_header, entry_size);
 
@@ -500,6 +505,12 @@ BOOT_CODE void acpi_dmar_scan(
             acpi_dmar_header = (acpi_dmar_header_t *)(acpi_dmar_mapped + 1);
 
             while ((char *)acpi_dmar_header < (char *)acpi_dmar_mapped + acpi_dmar_mapped->header.length) {
+                if (acpi_dmar_header->length < sizeof(*acpi_dmar_header)) {
+                    printf("ACPI: DMAR entry has invalid length %u, disabling IOMMU support\n",
+                           acpi_dmar_header->length);
+                    *num_drhu = 0;
+                    break;
+                }
                 switch (acpi_dmar_header->type) {
 
                 case DMAR_DRHD:
