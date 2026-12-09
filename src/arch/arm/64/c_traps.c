@@ -16,6 +16,8 @@
 #include <benchmark/benchmark_utilisation.h>
 
 /** DONT_TRANSLATE */
+/** MODIFIES: [*] */
+/** DONT_RETURN */
 void VISIBLE NORETURN restore_user_context(void)
 {
     c_exit_hook();

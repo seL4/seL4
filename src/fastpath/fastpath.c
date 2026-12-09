@@ -202,7 +202,7 @@ void NORETURN fastpath_call(word_t cptr, word_t msgInfo)
 #ifdef CONFIG_KERNEL_MCS
     thread_state_ptr_set_replyObject_np(&dest->tcbState, 0);
     thread_state_ptr_set_replyObject_np(&NODE_STATE(ksCurThread)->tcbState, REPLY_REF(reply));
-    reply->replyTCB = NODE_STATE(ksCurThread);
+    reply_set_tcb(reply, NODE_STATE(ksCurThread));
 
     sched_context_t *sc = NODE_STATE(ksCurThread)->tcbSchedContext;
     sc->scTcb = dest;
@@ -312,14 +312,14 @@ void NORETURN fastpath_reply_recv(word_t cptr, word_t msgInfo)
     reply_t *reply_ptr = REPLY_PTR(cap_reply_cap_get_capReplyPtr(reply_cap));
     /* check that its valid and at the head of the call chain
        and that the current thread's SC is going to be donated. */
-    if (unlikely(reply_ptr->replyTCB == NULL ||
+    if (unlikely(reply_get_tcb(reply_ptr) == NULL ||
                  reply_ptr->replySC == NULL ||
                  reply_ptr->replySC != NODE_STATE(ksCurThread)->tcbSchedContext)) {
         slowpath(SysReplyRecv);
     }
 
     /* Determine who the caller is. */
-    caller = reply_ptr->replyTCB;
+    caller = reply_get_tcb(reply_ptr);
 #else
     /* Only reply if the reply cap is valid. */
     cte_t *callerSlot = TCB_PTR_CTE_PTR(NODE_STATE(ksCurThread), tcbCaller);
@@ -463,7 +463,8 @@ void NORETURN fastpath_reply_recv(word_t cptr, word_t msgInfo)
     thread_state_ptr_set_replyObject_np(&caller->tcbState, 0);
     /* set the reply object */
     thread_state_ptr_set_replyObject_np(&NODE_STATE(ksCurThread)->tcbState, REPLY_REF(reply_ptr));
-    reply_ptr->replyTCB = NODE_STATE(ksCurThread);
+    reply_ptr->replyTCB = reply_tcb_new(TCB_REF(NODE_STATE(ksCurThread)),
+                                        cap_endpoint_cap_get_capCanGrant(ep_cap));
 #else
     thread_state_ptr_set_blockingIPCCanGrant(&NODE_STATE(ksCurThread)->tcbState,
                                              cap_endpoint_cap_get_capCanGrant(ep_cap));;
@@ -867,7 +868,7 @@ void NORETURN fastpath_vm_fault(vm_fault_type_t type)
 
     thread_state_ptr_set_replyObject_np(&dest->tcbState, 0);
     thread_state_ptr_set_replyObject_np(&NODE_STATE(ksCurThread)->tcbState, REPLY_REF(reply));
-    reply->replyTCB = NODE_STATE(ksCurThread);
+    reply_set_tcb(reply, NODE_STATE(ksCurThread));
 
     sched_context_t *sc = NODE_STATE(ksCurThread)->tcbSchedContext;
     sc->scTcb = dest;

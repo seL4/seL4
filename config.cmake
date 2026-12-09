@@ -37,6 +37,9 @@ set_property(
            pte_C
            user_data_C
            user_data_device_C)
+if(KernelIsMCS)
+  set_property(TARGET kernel_config_target APPEND PROPERTY TOPLEVELTYPES reply_C)
+endif()
 
 # These options are now set in seL4Config.cmake
 if(DEFINED CALLED_declare_default_headers)

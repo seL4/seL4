@@ -10,6 +10,16 @@
 #include <api/failures.h>
 #include <object/structures.h>
 
+static inline tcb_t *reply_get_tcb(reply_t *reply)
+{
+    return TCB_PTR(reply_tcb_get_replyTCBPtr(reply->replyTCB));
+}
+
+static inline void reply_set_tcb(reply_t *reply, tcb_t *tcb)
+{
+    reply_tcb_ptr_set_replyTCBPtr(&reply->replyTCB, TCB_REF(tcb));
+}
+
 /* Unlink a reply from its tcb */
 static inline void reply_unlink(reply_t *reply, tcb_t *tcb)
 {
@@ -18,10 +28,10 @@ static inline void reply_unlink(reply_t *reply, tcb_t *tcb)
            thread_state_get_tsType(tcb->tcbState) == ThreadState_BlockedOnReply);
 
     /* check the tcb and reply are linked correctly */
-    assert(reply->replyTCB == tcb);
+    assert(reply_get_tcb(reply) == tcb);
     assert(thread_state_get_replyObject(tcb->tcbState) == REPLY_REF(reply));
 
-    reply->replyTCB = NULL;
+    reply_set_tcb(reply, NULL);
     /* This means the value of the thread state reply reference no longer matters. */
     setThreadState(tcb, ThreadState_Inactive);
 }

@@ -134,16 +134,16 @@ void doReplyTransfer(tcb_t *sender, tcb_t *receiver, cte_t *slot, bool_t grant)
 #endif
 {
 #ifdef CONFIG_KERNEL_MCS
-    if (reply->replyTCB == NULL ||
-        thread_state_get_tsType(reply->replyTCB->tcbState) != ThreadState_BlockedOnReply) {
+    if (reply_get_tcb(reply) == NULL ||
+        thread_state_get_tsType(reply_get_tcb(reply)->tcbState) != ThreadState_BlockedOnReply) {
         /* nothing to do */
         return;
     }
 
-    tcb_t *receiver = reply->replyTCB;
+    tcb_t *receiver = reply_get_tcb(reply);
     reply_remove(reply, receiver);
     assert(thread_state_get_tsType(receiver->tcbState) == ThreadState_Inactive);
-    assert(reply->replyTCB == NULL);
+    assert(reply_get_tcb(reply) == NULL);
 
     if (sc_sporadic(receiver->tcbSchedContext)
         && receiver->tcbSchedContext != NODE_STATE_ON_CORE(ksCurSC, receiver->tcbSchedContext->scCore)) {

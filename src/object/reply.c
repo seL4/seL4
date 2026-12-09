@@ -12,7 +12,7 @@ void reply_link_caller(tcb_t *tcb_caller, tcb_t *tcb_callee, reply_t *reply, boo
 
     assert(tcb_caller != NULL);
     assert(reply != NULL);
-    assert(reply->replyTCB == NULL);
+    assert(reply_get_tcb(reply) == NULL);
 
     assert(reply->replyPrev == NULL);
     assert(reply->replyNext == NULL);
@@ -28,8 +28,9 @@ void reply_link_caller(tcb_t *tcb_caller, tcb_t *tcb_callee, reply_t *reply, boo
            thread_state_get_tsType(tcb_callee->tcbState) == ThreadState_Running ||
            thread_state_get_tsType(tcb_callee->tcbState) == ThreadState_Restart);
 
-    /* link caller and reply */
-    reply->replyTCB = tcb_caller;
+    /* link caller and reply. replyCanGrant will have already been set according to
+       the grant right on the receiver's endpoint capability and is preserved here. */
+    reply_set_tcb(reply, tcb_caller);
     setThreadStateBlockedOnReply(tcb_caller, reply);
 
     if (sc_donated != NULL && tcb_callee->tcbSchedContext == NULL && canDonate) {
@@ -65,7 +66,7 @@ void break_reply_chain_at(reply_t *reply)
 /* Remove a reply from the call stack */
 void reply_remove(reply_t *reply, tcb_t *tcb)
 {
-    assert(reply->replyTCB == tcb);
+    assert(reply_get_tcb(reply) == tcb);
     assert(thread_state_get_tsType(tcb->tcbState) == ThreadState_BlockedOnReply);
     assert(thread_state_get_replyObject(tcb->tcbState) == REPLY_REF(reply));
 

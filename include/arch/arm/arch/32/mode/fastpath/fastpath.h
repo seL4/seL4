@@ -116,6 +116,8 @@ static inline int fastpath_reply_cap_check(cap_t cap)
 #endif
 
 /** DONT_TRANSLATE */
+/** MODIFIES: [*] t_hrs */
+/** DONT_RETURN */
 static inline void NORETURN FORCE_INLINE fastpath_restore(word_t badge, word_t msgInfo, tcb_t *cur_thread)
 {
     c_exit_hook();

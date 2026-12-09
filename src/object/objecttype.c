@@ -137,8 +137,8 @@ finaliseCap_ret_t finaliseCap(cap_t cap, bool_t final, bool_t exposed)
 #ifdef CONFIG_KERNEL_MCS
         if (final) {
             reply_t *reply = REPLY_PTR(cap_reply_cap_get_capReplyPtr(cap));
-            if (reply && reply->replyTCB) {
-                tcb_t *tcb = reply->replyTCB;
+            if (reply && reply_get_tcb(reply)) {
+                tcb_t *tcb = reply_get_tcb(reply);
                 switch (thread_state_get_tsType(tcb->tcbState)) {
                 case ThreadState_BlockedOnReply:
 #ifdef ENABLE_SMP_SUPPORT
@@ -477,6 +477,7 @@ cap_t CONST maskCapRights(seL4_CapRights_t cap_rights, cap_t cap)
 #ifdef CONFIG_KERNEL_MCS
     case cap_sched_context_cap:
     case cap_sched_control_cap:
+    case cap_reply_cap:
 #endif
         return cap;
 
@@ -511,6 +512,8 @@ cap_t CONST maskCapRights(seL4_CapRights_t cap_rights, cap_t cap)
 
         return new_cap;
     }
+
+#ifndef CONFIG_KERNEL_MCS
     case cap_reply_cap: {
         cap_t new_cap;
 
@@ -519,7 +522,7 @@ cap_t CONST maskCapRights(seL4_CapRights_t cap_rights, cap_t cap)
                       seL4_CapRights_get_capAllowGrant(cap_rights));
         return new_cap;
     }
-
+#endif
 
     default:
         fail("Invalid cap type"); /* Sentinel for invalid enums */
@@ -605,7 +608,7 @@ cap_t createObject(object_t t, void *regionBase, word_t userSize, bool_t deviceM
 
     case seL4_ReplyObject:
         /** AUXUPD: "(True, ptr_retyp (Ptr (ptr_val \<acute>regionBase) :: reply_C ptr))" */
-        return cap_reply_cap_new(REPLY_REF(regionBase), true);
+        return cap_reply_cap_new(REPLY_REF(regionBase));
 #endif
 
     default:
@@ -716,8 +719,7 @@ exception_t decodeInvocation(word_t invLabel, word_t length,
         setThreadState(NODE_STATE(ksCurThread), ThreadState_Restart);
         return performInvocation_Reply(
                    NODE_STATE(ksCurThread),
-                   REPLY_PTR(cap_reply_cap_get_capReplyPtr(cap)),
-                   cap_reply_cap_get_capReplyCanGrant(cap));
+                   REPLY_PTR(cap_reply_cap_get_capReplyPtr(cap)));
 #else
     case cap_reply_cap:
         if (unlikely(cap_reply_cap_get_capReplyMaster(cap))) {
@@ -831,14 +833,14 @@ exception_t performInvocation_Notification(notification_t *ntfn, word_t badge)
 }
 
 #ifdef CONFIG_KERNEL_MCS
-exception_t performInvocation_Reply(tcb_t *thread, reply_t *reply, bool_t canGrant)
+exception_t performInvocation_Reply(tcb_t *thread, reply_t *reply)
 {
 #ifdef ENABLE_SMP_SUPPORT
-    if (!reply_can_remove_smp(reply, reply->replyTCB)) {
+    if (!reply_can_remove_smp(reply, reply_get_tcb(reply))) {
         return EXCEPTION_PREEMPTED;
     }
 #endif
-    doReplyTransfer(thread, reply, canGrant);
+    doReplyTransfer(thread, reply, reply_tcb_get_replyCanGrant(reply->replyTCB));
     return EXCEPTION_NONE;
 }
 #else
