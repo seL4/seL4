@@ -26,8 +26,8 @@ if(KernelPlatformTx2)
     CLK_MAGIC 4611686019u
     KERNEL_WCET 10u
     SMMU drivers/smmu/smmuv2.h
-    MAX_SID 128
-    MAX_CB 64)
+    SMMU_SID_BITS 7
+    SMMU_CB_BITS 6)
 endif()
 
 add_sources(DEP "KernelPlatformTx2" CFILES src/arch/arm/machine/gic_v2.c

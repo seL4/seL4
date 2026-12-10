@@ -124,7 +124,7 @@ macro(declare_default_headers)
   cmake_parse_arguments(
     CONFIGURE
     ""
-    "TIMER_FREQUENCY;MAX_IRQ;NUM_PPI;INTERRUPT_CONTROLLER;TIMER;SMMU;CLK_SHIFT;CLK_MAGIC;KERNEL_WCET;TIMER_PRECISION;TIMER_OVERHEAD_TICKS;MAX_SID;MAX_CB"
+    "TIMER_FREQUENCY;MAX_IRQ;NUM_PPI;INTERRUPT_CONTROLLER;TIMER;SMMU;CLK_SHIFT;CLK_MAGIC;KERNEL_WCET;TIMER_PRECISION;TIMER_OVERHEAD_TICKS;SMMU_SID_BITS;SMMU_CB_BITS"
     ""
     ${ARGN})
   set(CALLED_declare_default_headers 1)
@@ -202,6 +202,11 @@ config_set(KernelArchArmV8a ARCH_ARM_V8A "${KernelArchArmV8a}")
 # Export timer frequency to user space:
 if(CONFIGURE_TIMER_FREQUENCY)
   config_set(KernelTimerFrequency TIMER_FREQUENCY "${CONFIGURE_TIMER_FREQUENCY}")
+endif()
+
+if(CONFIGURE_SMMU)
+  config_set(KernelSMMU_SID_BITS SMMU_SID_BITS "${CONFIGURE_SMMU_SID_BITS}")
+  config_set(KernelSMMU_CB_BITS SMMU_CB_BITS "${CONFIGURE_SMMU_CB_BITS}")
 endif()
 
 # Check for v7ve before v7a as v7ve is a superset and we want to set the
