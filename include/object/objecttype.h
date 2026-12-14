@@ -16,7 +16,7 @@
 #include <object/interrupt.h>
 
 deriveCap_ret_t deriveCap(cte_t *slot, cap_t cap);
-finaliseCap_ret_t finaliseCap(cap_t cap, bool_t final, bool_t exposed);
+finaliseCap_ret_t finaliseCap(cap_t cap, bool_t final, bool_t immediate);
 bool_t CONST hasCancelSendRights(cap_t cap);
 bool_t CONST sameRegionAs(cap_t cap_a, cap_t cap_b);
 bool_t CONST sameObjectAs(cap_t cap_a, cap_t cap_b);

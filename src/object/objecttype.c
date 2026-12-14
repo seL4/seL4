@@ -102,7 +102,7 @@ deriveCap_ret_t deriveCap(cte_t *slot, cap_t cap)
     return ret;
 }
 
-finaliseCap_ret_t finaliseCap(cap_t cap, bool_t final, bool_t exposed)
+finaliseCap_ret_t finaliseCap(cap_t cap, bool_t final, bool_t immediate)
 {
     finaliseCap_ret_t fc_ret;
 
@@ -169,7 +169,7 @@ finaliseCap_ret_t finaliseCap(cap_t cap, bool_t final, bool_t exposed)
         return fc_ret;
     }
 
-    if (exposed) {
+    if (immediate) {
         fail("finaliseCap: failed to finalise immediately.");
     }
 
