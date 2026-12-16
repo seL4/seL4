@@ -576,6 +576,13 @@ add_custom_target(kernel_theories DEPENDS ${theories_deps})
 
 # Declare final kernel output
 add_executable(kernel.elf EXCLUDE_FROM_ALL ${asm_sources} kernel_all.c)
+# Ninja runs the compiler from the top-level build directory even when seL4 is a subproject.
+if(NOT CMAKE_BINARY_DIR STREQUAL seL4_BINARY_DIR)
+  target_compile_options(kernel.elf PRIVATE "-fdebug-prefix-map=${CMAKE_BINARY_DIR}=/sel4-build")
+endif()
+# Map the more specific paths last for debug information and __FILE__.
+target_compile_options(kernel.elf PRIVATE "-ffile-prefix-map=${seL4_SOURCE_DIR}=/sel4"
+                                          "-ffile-prefix-map=${seL4_BINARY_DIR}=/sel4-build")
 target_include_directories(kernel.elf PRIVATE ${config_dir})
 target_include_directories(kernel.elf PRIVATE include)
 target_include_directories(kernel.elf PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
