@@ -874,7 +874,7 @@ LIBSEL4_INLINE_FUNC void seL4_DebugRun(void (* userfn)(void *), void *userarg)
     register seL4_Word arg1 asm("a0") = (seL4_Word)userfn;
     register seL4_Word arg2 asm("a1") = (seL4_Word)userarg;
     register seL4_Word scno asm("a7") = seL4_SysDebugRun;
-    asm volatile("ecall" : "+r"(arg1) : "r"(arg2), "r"(scno));
+    asm volatile("ecall" : "+r"(arg1) : "r"(arg2), "r"(scno) : "memory");
 }
 #endif
 
