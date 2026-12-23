@@ -54,8 +54,15 @@ static exception_t decodeDomainSetSetInvocation(word_t length, word_t *buffer)
         current_syscall_error.invalidArgumentNumber = 1;
         return EXCEPTION_SYSCALL_ERROR;
     }
+
+    tcb_t *tcb = TCB_PTR(cap_thread_cap_get_capTCBPtr(tcap));
     setThreadState(NODE_STATE(ksCurThread), ThreadState_Restart);
-    invokeDomainSetSet(TCB_PTR(cap_thread_cap_get_capTCBPtr(tcap)), domain);
+#ifdef ENABLE_SMP_SUPPORT
+    if (!remoteTCBStall(tcb)) {
+        return EXCEPTION_PREEMPTED;
+    }
+#endif
+    invokeDomainSetSet(tcb, domain);
     return EXCEPTION_NONE;
 }
 
