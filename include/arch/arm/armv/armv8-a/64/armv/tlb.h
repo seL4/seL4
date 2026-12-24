@@ -22,13 +22,13 @@ static inline void invalidateLocalTLB_VMID(word_t vmid)
     if (v != vmid) {
         setCurrentUserVSpaceRoot(ttbr_new(vmid, addrFromKPPtr(armKSGlobalUserVSpace)));
     }
-    invalidateLocalTLB_VMALLS12E1();
+    asm volatile("tlbi vmalls12e1");
     if (v != vmid) {
         /* Restore the previous VTTBR value */
-        setCurrentUserVSpaceRoot((ttbr_t) {
-            .words[0] = vttbr
-        });
+        MSR("vttbr_el2", vttbr);
+        // isb not required because it comes with eret.
     }
+    dsb_ish();
 }
 
 static inline void invalidateLocalTLB_IPA_VMID(word_t ipa_plus_vmid)
@@ -43,12 +43,15 @@ static inline void invalidateLocalTLB_IPA_VMID(word_t ipa_plus_vmid)
     if (v != vmid) {
         setCurrentUserVSpaceRoot(ttbr_new(vmid, addrFromKPPtr(armKSGlobalUserVSpace)));
     }
-    invalidateLocalTLB_IPA(ipa);
+    asm volatile("tlbi ipas2e1, %0" :: "r"(ipa));
+    asm volatile("tlbi vmalle1");
+
     if (v != vmid) {
-        setCurrentUserVSpaceRoot((ttbr_t) {
-            .words[0] = vttbr
-        });
+        /* Restore the previous VTTBR value */
+        MSR("vttbr_el2", vttbr);
+        // isb not required because it comes with eret.
     }
+    dsb_ish();
 }
 
 
