@@ -28,6 +28,7 @@
 
 struct  smmu_feature {
     bool_t stream_match;              /*stream match register functionality included*/
+    bool_t exidenable;                /*Extended Stream Matching Extension */
     bool_t trans_op;                  /*address translation operations supported*/
     bool_t cotable_walk;              /*coherent translation table walk*/
     bool_t broadcast_tlb;             /*broadcast TLB maintenance*/
@@ -77,17 +78,16 @@ static inline void smmu_write_reg64(pptr_t base, uint32_t index, uint64_t val)
     *(volatile uint64_t *)(base + index) = val;
 }
 
-static void smmu_tlb_sync(pptr_t base, uint32_t sync, uint32_t status)
+static void smmu_global_tlb_sync(void)
 {
-    int count = 0;
-    smmu_write_reg32(base, sync, SMMU_TLB_SYNC_MASK);
-    while (count < TLBSYNC_LOOP) {
-        /*pulling the active flag, reading the TLB command state.*/
-        if (!(smmu_read_reg32(base, status) & TLBSTATUS_GSACTIVE)) {
-            break;
-        }
-        count++;
-    }
+    smmu_write_reg32(SMMU_GR0_PPTR, SMMU_sTLBGSYNC, SMMU_TLB_SYNC_MASK);
+    while (smmu_read_reg32(SMMU_GR0_PPTR, SMMU_sTLBGSTATUS) & TLBSTATUS_ACTIVE);
+}
+
+static void smmu_cb_tlb_sync(unsigned int cb)
+{
+    smmu_write_reg32(SMMU_CBn_BASE_PPTR(cb), SMMU_CBn_TLBSYNC, SMMU_TLB_SYNC_MASK);
+    while (smmu_read_reg32(SMMU_CBn_BASE_PPTR(cb), SMMU_CBn_TLBSTATUS) & TLBSTATUS_ACTIVE);
 }
 
 static inline uint32_t smmu_obs_size_to_bits(uint32_t size)
@@ -196,13 +196,14 @@ BOOT_CODE static void smmu_config_prob(void)
     /*stream matching register*/
     if (reg & IDR0_SMS) {
         smmu_dev_knowledge.stream_match = true;
+        smmu_dev_knowledge.exidenable = !!(reg & CR0_EXIDENABLE);
     }
     /*address translation operation*/
     if ((reg & IDR0_ATOSNS) == 0) {
         smmu_dev_knowledge.trans_op = true;
     }
     /*AARCH32 translation format support*/
-    field = IDR0_PTFS_VAL(reg & IDR0_PTFS);
+    field = IDR0_PTFS_VAL(reg);
     if (field == PTFS_AARCH32S_AARCH32L) {
         smmu_dev_knowledge.supported_fmt |= AARCH32L_FMT;
         smmu_dev_knowledge.supported_fmt |= AARCH32S_FMT;
@@ -214,7 +215,7 @@ BOOT_CODE static void smmu_config_prob(void)
     /*number of context fault interrupts
     * However, in smmuv2, each context bank has dedicated interrupt pin
     * hence no requirement to specify implemented interrupts here.*/
-    smmu_dev_knowledge.num_cfault_ints = IDR0_NUMIRPT_VAL(reg & IDR0_NUMIRPT);
+    smmu_dev_knowledge.num_cfault_ints = IDR0_NUMIRPT_VAL(reg);
     /*coherent translation table walk*/
     if (reg & IDR0_CTTW) {
         smmu_dev_knowledge.cotable_walk = true;
@@ -224,7 +225,7 @@ BOOT_CODE static void smmu_config_prob(void)
         smmu_dev_knowledge.broadcast_tlb = true;
     }
     /*number of stream IDs*/
-    smmu_dev_knowledge.num_stream_ids = (1 << IDR0_NUMSIDB_VAL(reg & IDR0_NUMSIDB)) - 1;
+    smmu_dev_knowledge.num_stream_ids = (1 << IDR0_NUMSIDB_VAL(reg)) - 1;
     /*number of stream mapping register groups*/
     smmu_dev_knowledge.num_stream_map_groups = reg & IDR0_NUMSMRG;
 
@@ -237,10 +238,10 @@ BOOT_CODE static void smmu_config_prob(void)
         smmu_dev_knowledge.smmu_page_size = SMMU_PAGE_4KB;
     }
     /*smmu num pages, 2^(numdxb + 1)*/
-    field = IDR1_NUMPAGENDXB_VAL(reg & IDR1_NUMPAGENDXB);
+    field = IDR1_NUMPAGENDXB_VAL(reg);
     smmu_dev_knowledge.smmu_num_pages = 1 << (field + 1);
     /*num of stage 2 context banks*/
-    smmu_dev_knowledge.num_s2_cbanks = IDR1_NUMS2CB_VAL(reg & IDR1_NUMS2CB);
+    smmu_dev_knowledge.num_s2_cbanks = IDR1_NUMS2CB_VAL(reg);
     /*total num of context banks*/
     smmu_dev_knowledge.num_cbanks = reg & IDR1_NUMCB;
     /*calculate the context bank base*/
@@ -267,14 +268,46 @@ BOOT_CODE static void smmu_config_prob(void)
         smmu_dev_knowledge.supported_fmt |= TRANS_PAGES_4KB;
     }
     /*UBS virtual address size*/
-    smmu_dev_knowledge.va_bits = smmu_ubs_size_to_bits(IDR2_UBS_VAL(reg & IDR2_UBS));
+    smmu_dev_knowledge.va_bits = smmu_ubs_size_to_bits(IDR2_UBS_VAL(reg));
     /*OAS*/
-    smmu_dev_knowledge.pa_bits = smmu_obs_size_to_bits(IDR2_OAS_VAL(reg & IDR2_OAS));
+    smmu_dev_knowledge.pa_bits = smmu_obs_size_to_bits(IDR2_OAS_VAL(reg));
     /*IAS*/
-    smmu_dev_knowledge.ipa_bits = smmu_obs_size_to_bits(reg & IDR2_IAS);
+    smmu_dev_knowledge.ipa_bits = smmu_obs_size_to_bits(IDR2_IAS_VAL(reg));
 }
 
+BOOT_CODE static void smmu_config_print(void)
+{
+    struct smmu_feature *f = &smmu_dev_knowledge;
 
+    printf("SMMUv2 detected features:\n"
+           "stream_match          %ld\n"
+           "exidenable            %ld\n"
+           "trans_op              %ld\n"
+           "cotable_walk          %ld\n"
+           "broadcast_tlb         %ld\n"
+           "vmid16                %ld\n"
+           "supported_trans       %d\n"
+           "supported_fmt         %d\n"
+           "num_cfault_ints       %d\n"
+           "num_stream_ids        %d\n"
+           "num_stream_map_groups %d\n"
+           "smmu_page_size        %d\n"
+           "smmu_num_pages        %d\n"
+           "num_s2_cbanks         %d\n"
+           "num_cbanks            %d\n"
+           "va_bits               %d\n"
+           "pa_bits               %d\n"
+           "ipa_bits              %d\n"
+           "cb_base               0x%lx\n",
+           f->stream_match, f->exidenable, f->trans_op, f->cotable_walk,
+           f->broadcast_tlb, f->vmid16, f->supported_trans, f->supported_fmt,
+           f->num_cfault_ints, f->num_stream_ids, f->num_stream_map_groups,
+           f->smmu_page_size, f->smmu_num_pages, f->num_s2_cbanks, f->num_cbanks,
+           f->va_bits, f->pa_bits, f->ipa_bits, f->cb_base);
+    if (f->exidenable) {
+        printf("WARNING: Extended Stream Matching Extension detected, but not used!\n");
+    }
+}
 
 BOOT_CODE  static void smmu_dev_reset(void)
 {
@@ -300,9 +333,8 @@ BOOT_CODE  static void smmu_dev_reset(void)
             smmu_write_reg32(SMMU_GR0_PPTR, SMMU_S2CRn(i), reg);
         }
         /*reset the stream match registers as invalid*/
-        reg = SMR_VALID_SET(SMR_VALID_DIS);
         for (int i = 0; i < smmu_dev_knowledge.num_stream_map_groups; i++) {
-            smmu_write_reg32(SMMU_GR0_PPTR, SMMU_SMRn(i), reg);
+            smmu_write_reg32(SMMU_GR0_PPTR, SMMU_SMRn(i), SMR_INVALID);
         }
     } else {
         /*stream ID*/
@@ -313,7 +345,7 @@ BOOT_CODE  static void smmu_dev_reset(void)
 
     /*special init requested by the smmu-500: start*/
     reg = smmu_read_reg32(SMMU_GR0_PPTR, SMMU_IDR7);
-    major = IDR7_MAJOR_VAL(reg & IDR7_MAJOR);
+    major = IDR7_MAJOR_VAL(reg);
     /*init the auxiliary configuration register*/
     reg = smmu_read_reg32(SMMU_GR0_PPTR, SMMU_sACR);
     /*unlock the write access to SMMU_CBn_ACTLR,
@@ -345,6 +377,9 @@ BOOT_CODE  static void smmu_dev_reset(void)
     smmu_write_reg32(SMMU_GR0_PPTR, SMMU_TLBIALLH, SMMU_TLB_INVALL_MASK);
     smmu_write_reg32(SMMU_GR0_PPTR, SMMU_TLBIALLNSNH, SMMU_TLB_INVALL_MASK);
 
+    /*sync above issued TLB operations*/
+    smmu_global_tlb_sync();
+
     reg = smmu_read_reg32(SMMU_GR0_PPTR, SMMU_sCR0);
     /*enable global fault reporting*/
     reg |= CR0_GFRE | CR0_GFIE | CR0_GCFGFRE | CR0_GCFGFIE;
@@ -361,10 +396,7 @@ BOOT_CODE  static void smmu_dev_reset(void)
     reg |= CR0_FB;
     /*enable client access, ie transaction enforced by SMMU*/
     reg &= ~CR0_CLIENTPD;
-    /*upgrade barrier to full system*/
-    reg &= ~CR0_BSU(CR0_BSU_ALL);
-    /*syn above issued TLB operations*/
-    smmu_tlb_sync(SMMU_GR0_PPTR, SMMU_sTLBGSYNC, SMMU_sTLBGSTATUS);
+
     /*enable the SMMU*/
     smmu_write_reg32(SMMU_GR0_PPTR, SMMU_sCR0, reg);
 }
@@ -372,6 +404,7 @@ BOOT_CODE  static void smmu_dev_reset(void)
 BOOT_CODE void plat_smmu_init(void)
 {
     smmu_config_prob();
+    smmu_config_print();
     smmu_mapping_init();
     smmu_dev_reset();
 }
@@ -536,38 +569,79 @@ void smmu_cb_assign_vspace(word_t cb, vspace_root_t *vspace, asid_t asid)
 
 void smmu_cb_disable(word_t cb, asid_t asid)
 {
-
     uint32_t reg = smmu_read_reg32(SMMU_CBn_BASE_PPTR(cb), SMMU_CBn_SCTLR);
     reg &= ~CBn_SCTLR_M;
     smmu_write_reg32(SMMU_CBn_BASE_PPTR(cb), SMMU_CBn_SCTLR, reg);
     smmu_tlb_invalidate_cb(cb, asid);
 }
 
-void smmu_sid_bind_cb(word_t sid, word_t cb)
+/*
+ * Returns the 'n' of SMMU_SMRn/S2CRn to be used for the given stream ID.
+ * SMMUv2 supports multiple ways of stream mapping, but this is hardware configured:
+ * - StreamID Indexing: n equals SID and SMMU_SMRn is not used at all.
+ * - StreamID Matching: Scan all SMMU_SMRn registers for matching SID
+ *   and use the corresponding SMMU_S2CRn.
+ * - Compressed StreamID indexing: Obscure scheme no one uses.
+ *
+ * Return the index for the given sid: If new is true, it returns a free index.
+ * If new is false, the index used for sid is returned.
+ * In either case, -1 is returned when the requested index cannot be found.
+ */
+int smmu_sid_get_index(word_t sid, bool_t new)
 {
+    struct smmu_feature *f = &smmu_dev_knowledge;
+    int n_max = f->num_stream_map_groups;
 
+    /* Use 1:1 mapping for StreamID Indexing and Matching if we have enough SMRns: */
+    if (!f->stream_match || f->num_stream_ids <= n_max) {
+        return sid;
+    }
+    /* Find existing index for SID or a free index: */
+    for (int n = 0; n < n_max; ++n) {
+        uint32_t r = smmu_read_reg32(SMMU_GR0_PPTR, SMMU_SMRn(n));
+
+        if ((new && r == SMR_INVALID) || (!new && SMR_ID_GET(r) == sid)) {
+            return n;
+        }
+    }
+    return -1;
+}
+
+void smmu_sid_bind_cb(word_t sid, word_t cb, int index)
+{
     uint32_t reg = 0;
+    uint16_t mask = SMMU_MAX_SID - 1; // Guaranteed power-of-two
+
     reg = S2CR_PRIVCFG_SET(S2CR_PRIVCFG_DEFAULT);
     reg |= S2CR_TYPE_SET(S2CR_TYPE_CB);
     reg |= S2CR_CBNDX_SET(cb);
-    smmu_write_reg32(SMMU_GR0_PPTR, SMMU_S2CRn(sid), reg);
+    smmu_write_reg32(SMMU_GR0_PPTR, SMMU_S2CRn(index), reg);
     /* The number of stream-to-context mapping
      * is related to the stream indexing method.
      * We currently supports mapping one stream ID to one context bank.*/
     if (smmu_dev_knowledge.stream_match) {
-        reg = SMR_VALID_SET(SMR_VALID_EN) | SMR_ID_SET(sid);
-        smmu_write_reg32(SMMU_GR0_PPTR, SMMU_SMRn(sid), reg);
+        /*
+         * Set bits are ignored for SID matching. We set the top bits which don't
+         * fit in our SID range to ignore them. This is useful for e.g. ZynqMP
+         * which appends routing info to the top bits of the hw SID.
+         * The proper solution would be to let users set the mask directly,
+         * to manage the limited number of match registers efficiently, but
+         * that requires a totally different API.
+         */
+        reg = SMR_VALID_SET(SMR_VALID_EN) | SMR_ID_SET(sid) | SMR_MASK_SET(~mask);
+        smmu_write_reg32(SMMU_GR0_PPTR, SMMU_SMRn(index), reg);
     }
 }
 
 void smmu_sid_unbind(word_t sid)
 {
-
     uint32_t reg =  S2CR_TYPE_SET(S2CR_TYPE_FAULT);
-    smmu_write_reg32(SMMU_GR0_PPTR, SMMU_S2CRn(sid), reg);
+    int index = smmu_sid_get_index(sid, false);
+
+    assert(index != -1);
+    smmu_write_reg32(SMMU_GR0_PPTR, SMMU_S2CRn(index), reg);
     if (smmu_dev_knowledge.stream_match) {
-        reg = SMR_VALID_SET(SMR_VALID_DIS);
-        smmu_write_reg32(SMMU_GR0_PPTR, SMMU_SMRn(sid), reg);
+        smmu_write_reg32(SMMU_GR0_PPTR, SMMU_SMRn(index), SMR_INVALID);
     }
 }
 
@@ -581,7 +655,7 @@ void smmu_tlb_invalidate_all(void)
     smmu_write_reg32(SMMU_GR0_PPTR, SMMU_TLBIALLNSNH, SMMU_TLB_INVALL_MASK);
 #endif
     /*syn above TLB operations*/
-    smmu_tlb_sync(SMMU_GR0_PPTR, SMMU_sTLBGSYNC, SMMU_sTLBGSTATUS);
+    smmu_global_tlb_sync();
 }
 
 void smmu_tlb_invalidate_cb(int cb, asid_t asid)
@@ -592,12 +666,12 @@ void smmu_tlb_invalidate_cb(int cb, asid_t asid)
      * context bnak number.*/
     uint32_t reg = TLBIVMID_SET(cb);
     smmu_write_reg32(SMMU_GR0_PPTR, SMMU_TLBIVMID, reg);
-    smmu_tlb_sync(SMMU_GR0_PPTR, SMMU_sTLBGSYNC, SMMU_sTLBGSTATUS);
+    smmu_global_tlb_sync();
 #else
     /*stage 1*/
     uint32_t reg = CBn_TLBIASID_SET(asid);
     smmu_write_reg32(SMMU_CBn_BASE_PPTR(cb), SMMU_CBn_TLBIASID, reg);
-    smmu_tlb_sync(SMMU_CBn_BASE_PPTR(cb), SMMU_CBn_TLBSYNC, SMMU_CBn_TLBSTATUS);
+    smmu_cb_tlb_sync(cb);
 #endif
 }
 
@@ -609,12 +683,12 @@ void smmu_tlb_invalidate_cb_va(int cb, asid_t asid, vptr_t vaddr)
     * associated with the given IPA*/
     uint64_t reg = CBn_TLBIIPAS2_SET(vaddr);
     smmu_write_reg64(SMMU_CBn_BASE_PPTR(cb), SMMU_CBn_TLBIIPAS2, reg);
-    smmu_tlb_sync(SMMU_CBn_BASE_PPTR(cb), SMMU_CBn_TLBSYNC, SMMU_CBn_TLBSTATUS);
+    smmu_cb_tlb_sync(cb);
 #else
     /*stage 1*/
     uint64_t reg = CBn_TLBIVA_SET(asid, vaddr);
     smmu_write_reg64(SMMU_CBn_BASE_PPTR(cb), SMMU_CBn_TLBIVA, reg);
-    smmu_tlb_sync(SMMU_CBn_BASE_PPTR(cb), SMMU_CBn_TLBSYNC, SMMU_CBn_TLBSTATUS);
+    smmu_cb_tlb_sync(cb);
 #endif
 }
 

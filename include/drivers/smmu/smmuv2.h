@@ -8,8 +8,12 @@
 
 #include <plat/machine/devices_gen.h>
 
+#if defined(CONFIG_PLAT_ZYNQMP)
+#define SMMU_PADDR               0xfd800000
+#elif defined(CONFIG_PLAT_TX2)
 /*the paddr address of the TX2 SMMU*/
-#define SMMU_TX2_PADDR                         0x12000000
+#define SMMU_PADDR               0x12000000
+#endif
 
 #define SMMU_PAGE_4KB            0x1000
 #define SMMU_PAGE_64KB           0x10000
@@ -17,15 +21,15 @@
 /*the high-level physical address layout according to SMMU definition*/
 #define SMMU_GLOBAL_SIZE(num_page, page_size)   ((num_page) * (page_size))
 #define SMMU_CB_SIZE(num_page, page_size)       ((num_page) * (page_size))
-#define SMMU_CB_BASE_PADDR(global_size)               (SMMU_TX2_PADDR + (global_size))
+#define SMMU_CB_BASE_PADDR(global_size)         (SMMU_PADDR + (global_size))
 
 /*SMMU's physical address space layout, defined by SMMU v2 standard*/
-#define SMMU_GR0_PADDR                          SMMU_TX2_PADDR
+#define SMMU_GR0_PADDR                          SMMU_PADDR
 #define SMMU_GR1_PADDR(page_size)               ((SMMU_GR0_PADDR) + 1 * (page_size))
 #define SMMU_GID_PADDR(page_size)               ((SMMU_GR0_PADDR) + 2 * (page_size))
 #define SMMU_PM_PADDR(page_size)                ((SMMU_GR0_PADDR) + 3 * (page_size))
 #define SMMU_SSD_PADDR(page_size)               ((SMMU_GR0_PADDR) + 4 * (page_size))
-#define SMMU_CBn_PADDR(cb_base, n ,page_size)   ((cb_base) + n * (page_size))
+#define SMMU_CBn_PADDR(cb_base, n, page_size)   ((cb_base) + (n) * (page_size))
 
 /* SMMU's virtual address space layout in kernel address space,
  * mapped by boot code.*/
@@ -135,20 +139,20 @@
 /*SMMU_CR0 non-secure register 0 bit assignments*/
 #define CR0_VMID16EN                            BIT(31)
 #define CR0_HYPMODE                             BIT(30)
-#define CR0_WACFG(v)                            ((v) & 0x3 << 26)
-#define CR0_RACFG(v)                            ((v) & 0x3 << 24)
-#define CR0_SHCFG(v)                            ((v) & 0x3 << 22)
+#define CR0_WACFG(v)                            (((v) & 0x3) << 26)
+#define CR0_RACFG(v)                            (((v) & 0x3) << 24)
+#define CR0_SHCFG(v)                            (((v) & 0x3) << 22)
 #define CR0_SMCFCFG                             BIT(21)
 #define CR0_MTCFG                               BIT(20)
-#define CR0_MemAttr(v)                          ((v) & 0xf << 16)
-#define CR0_BSU(v)                              ((v) & 0x3 << 14)
+#define CR0_MemAttr(v)                          (((v) & 0xf) << 16)
+#define CR0_BSU(v)                              (((v) & 0x3) << 14)
 #define CR0_FB                                  BIT(13)
 #define CR0_PTM                                 BIT(12)
 #define CR0_VMIDPNE                             BIT(11)
 #define CR0_USFCFG                              BIT(10)
 #define CR0_GSE                                 BIT(9)
 #define CR0_STALLD                              BIT(8)
-#define CR0_TRANSIENTCFG(v)                     ((v) & 0x3 << 6)
+#define CR0_TRANSIENTCFG(v)                     (((v) & 0x3) << 6)
 #define CR0_GCFGFIE                             BIT(5)
 #define CR0_GCFGFRE                             BIT(4)
 #define CR0_EXIDENABLE                          BIT(3)
@@ -164,15 +168,12 @@
 #define IDR0_NTS                                 BIT(28)
 #define IDR0_SMS                                 BIT(27)
 #define IDR0_ATOSNS                              BIT(26)
-#define IDR0_PTFS                                (0x3 << 24)
-#define IDR0_PTFS_VAL(v)                         ((v) >> 24)
-#define IDR0_NUMIRPT                             (0xff << 16)
-#define IDR0_NUMIRPT_VAL(v)                      ((v) >> 16)
+#define IDR0_PTFS_VAL(v)                         (((v) >> 24) & 0x3)
+#define IDR0_NUMIRPT_VAL(v)                      (((v) >> 16) & 0xff)
 #define IDR0_EXSMRGS                             BIT(15)
 #define IDR0_CTTW                                BIT(14)
 #define IDR0_BTM                                 BIT(13)
-#define IDR0_NUMSIDB                             (0xf << 9)
-#define IDR0_NUMSIDB_VAL(v)                      ((v) >> 9)
+#define IDR0_NUMSIDB_VAL(v)                      (((v) >> 9) & 0xf)
 #define IDR0_EXIDS                               BIT(8)
 #define IDR0_NUMSMRG                             0xff
 
@@ -183,11 +184,9 @@
 
 /*SMMU_IDR1 (read only) read mask*/
 #define IDR1_PAGESIZE                            BIT(31)
-#define IDR1_NUMPAGENDXB                         (0x7 << 28)
-#define IDR1_NUMPAGENDXB_VAL(v)                  ((v) >> 28)
+#define IDR1_NUMPAGENDXB_VAL(v)                  (((v) >> 28) & 0x7)
 #define IDR1_HAFDBS                              (0x3 << 24)
-#define IDR1_NUMS2CB                             (0xff << 16)
-#define IDR1_NUMS2CB_VAL(v)                      ((v) >> 16)
+#define IDR1_NUMS2CB_VAL(v)                      (((v) >> 16) & 0xff)
 #define IDR1_SMCD                                 BIT(15)
 #define IDR1_SSDTP                               (0x3 << 12)
 #define IDR1_NUMSSDNDXB                          (0xf << 8)
@@ -198,11 +197,9 @@
 #define IDR2_PTFSV8_64                           BIT(14)
 #define IDR2_PTFSV8_16                           BIT(13)
 #define IDR2_PTFSV8_4                            BIT(12)
-#define IDR2_UBS                                 (0xf << 8)
-#define IDR2_UBS_VAL(v)                          ((v) >> 8)
-#define IDR2_OAS                                 (0xf << 4)
-#define IDR2_OAS_VAL(v)                          ((v) >> 4)
-#define IDR2_IAS                                 0xf
+#define IDR2_UBS_VAL(v)                          (((v) >> 8) & 0xf)
+#define IDR2_OAS_VAL(v)                          (((v) >> 4) & 0xf)
+#define IDR2_IAS_VAL(v)                          ((v) & 0xf)
 
 /*OAS bits*/
 #define IDR2_OAS_32                                   0x0
@@ -221,8 +218,7 @@
 #define IDR2_IAS_48                                   0x5
 
 /*SMMU_IDR7*/
-#define IDR7_MAJOR                             (0xf << 4)
-#define IDR7_MAJOR_VAL(v)                      ((v) >> 4)
+#define IDR7_MAJOR_VAL(v)                      (((v) >> 4) & 0xf)
 #define IDR7_MINOR                             (0xf)
 
 /*SMMU_sGFSR r/w bit mask, write 1 to clear*/
@@ -261,11 +257,13 @@
 
 /*SMMU_SMRn, r/w bit mask for stream match*/
 #define SMR_VALID_SET(v)                    ((v) << 31)
-#define SMR_MASK_SET(v)                     ((v) & 0x7fff << 16)
+#define SMR_MASK_SET(v)                     (((v) & 0x7fff) << 16)
 #define SMR_ID_SET(v)                       ((v) & 0x7fff)
-/*valid /invalid*/
-#define SMR_VALID_EN                         0x1
-#define SMR_VALID_DIS                        0x0
+#define SMR_ID_GET(v)                       ((v) & 0x7fff)
+#define SMR_VALID_EN                        0x1
+
+/* Initial value for disabled SMMU_SMRn registers */
+#define SMR_INVALID                         0
 
 /*SMMU_ACR, SMMU-500*/
 #define ACR_CACHE_LOCK                       BIT(26)
@@ -300,11 +298,7 @@
 #define SMMU_TLB_SYNC_MASK                   0xffffffff
 
 /*TLB sync status used in SMMU_sTLBGSTATUS and SMMU_CBn_TLBSTATUS*/
-#define TLBSTATUS_GSACTIVE                  BIT(0)
-/*the kernel loops N times before declear a TLB invalidation failure*/
-#define TLBSYNC_LOOP                         1000
-
-
+#define TLBSTATUS_ACTIVE                     BIT(0)
 
 /*SMMU_CBARn*/
 #define CBARn_TYPE_SET(v)                     ((v) << 16)
@@ -418,13 +412,14 @@ this is the same as the MAIR in core*/
 #define TLBIVMID_SET(v)                        ((v) & 0xffff)
 
 /*SMMU_CBn_TLBIVA*/
-#define CBn_TLBIVA_SET(asid, vaddr)            (((asid) & 0xffff) << 48 | ((vaddr) >> 12 & 0xfffffffffff))
+#define CBn_TLBIVA_SET(asid, vaddr)            ((((asid) & 0xffff) << 48) | (((vaddr) >> 12) & 0xfffffffffff))
 
 /*SMMU_CBn_TLBIIPAS2*/
-#define CBn_TLBIIPAS2_SET(vaddr)               ((vaddr) >> 12 & 0xfffffffff)
+#define CBn_TLBIIPAS2_SET(vaddr)               (((vaddr) >> 12) & 0xfffffffff)
 
 void smmu_cb_assign_vspace(word_t cb, vspace_root_t *vspace, asid_t asid);
-void smmu_sid_bind_cb(word_t sid, word_t cb);
+int smmu_sid_get_index(word_t sid, bool_t new);
+void smmu_sid_bind_cb(word_t sid, word_t cb, int index);
 void plat_smmu_init(void);
 void smmu_tlb_invalidate_all(void);
 void smmu_tlb_invalidate_cb(int cb, asid_t asid);
