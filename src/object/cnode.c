@@ -22,14 +22,6 @@
 #include <model/statedata.h>
 #include <util.h>
 
-struct finaliseSlot_ret {
-    exception_t status;
-    bool_t success;
-    cap_t cleanupInfo;
-};
-typedef struct finaliseSlot_ret finaliseSlot_ret_t;
-
-static finaliseSlot_ret_t finaliseSlot(cte_t *slot, bool_t exposed);
 static void emptySlot(cte_t *slot, cap_t cleanupInfo);
 static exception_t reduceZombie(cte_t *slot, bool_t exposed);
 
@@ -549,21 +541,6 @@ exception_t cteRevoke(cte_t *slot)
     return EXCEPTION_NONE;
 }
 
-exception_t cteDelete(cte_t *slot, bool_t exposed)
-{
-    finaliseSlot_ret_t fs_ret;
-
-    fs_ret = finaliseSlot(slot, exposed);
-    if (fs_ret.status != EXCEPTION_NONE) {
-        return fs_ret.status;
-    }
-
-    if (exposed || fs_ret.success) {
-        emptySlot(slot, fs_ret.cleanupInfo);
-    }
-    return EXCEPTION_NONE;
-}
-
 static void emptySlot(cte_t *slot, cap_t cleanupInfo)
 {
     if (cap_get_capType(slot->cap) != cap_null_cap) {
@@ -606,18 +583,11 @@ static inline bool_t CONST capRemovable(cap_t cap, cte_t *slot)
     }
 }
 
-static inline bool_t CONST capCyclicZombie(cap_t cap, cte_t *slot)
-{
-    return cap_get_capType(cap) == cap_zombie_cap &&
-           CTE_PTR(cap_zombie_cap_get_capZombiePtr(cap)) == slot;
-}
-
-static finaliseSlot_ret_t finaliseSlot(cte_t *slot, bool_t immediate)
+exception_t cteDelete(cte_t *slot, bool_t exposed)
 {
     bool_t final;
     finaliseCap_ret_t fc_ret;
     exception_t status;
-    finaliseSlot_ret_t ret;
 
     while (cap_get_capType(slot->cap) != cap_null_cap) {
         final = isFinalCapability(slot);
@@ -628,51 +598,30 @@ static finaliseSlot_ret_t finaliseSlot(cte_t *slot, bool_t immediate)
          * is busy, retry this syscall like with preemption. Zombie caps
          * are normally put in remainder, this has no other side effects: */
         if (cap_get_capType(fc_ret.cleanupInfo) == cap_zombie_cap) {
-            ret.status = EXCEPTION_PREEMPTED;
-            ret.success = false;
-            ret.cleanupInfo = cap_null_cap_new();
-            return ret;
+            return EXCEPTION_PREEMPTED;
         }
 #endif
         if (capRemovable(fc_ret.remainder, slot)) {
-            ret.status = EXCEPTION_NONE;
-            ret.success = true;
-            ret.cleanupInfo = fc_ret.cleanupInfo;
-            return ret;
+            emptySlot(slot, fc_ret.cleanupInfo);
+            return EXCEPTION_NONE;
         }
 
         slot->cap = fc_ret.remainder;
 
-        if (!immediate && capCyclicZombie(fc_ret.remainder, slot)) {
-            ret.status = EXCEPTION_NONE;
-            ret.success = false;
-            ret.cleanupInfo = fc_ret.cleanupInfo;
-            return ret;
-        }
-
-        status = reduceZombie(slot, immediate);
+        status = reduceZombie(slot, exposed);
         if (status != EXCEPTION_NONE) {
-            ret.status = status;
-            ret.success = false;
-            ret.cleanupInfo = cap_null_cap_new();
-            return ret;
+            return status;
         }
 
         status = preemptionPoint();
         if (status != EXCEPTION_NONE) {
-            ret.status = status;
-            ret.success = false;
-            ret.cleanupInfo = cap_null_cap_new();
-            return ret;
+            return status;
         }
     }
-    ret.status = EXCEPTION_NONE;
-    ret.success = true;
-    ret.cleanupInfo = cap_null_cap_new();
-    return ret;
+    return EXCEPTION_NONE;
 }
 
-static exception_t reduceZombie(cte_t *slot, bool_t immediate)
+static exception_t reduceZombie(cte_t *slot, bool_t exposed)
 {
     cte_t *ptr;
     word_t n, type;
@@ -686,7 +635,7 @@ static exception_t reduceZombie(cte_t *slot, bool_t immediate)
     /* Haskell error: "reduceZombie: expected unremovable zombie" */
     assert(n > 0);
 
-    if (immediate) {
+    if (exposed) {
         cte_t *endSlot = &ptr[n - 1];
 
         status = cteDelete(endSlot, false);
