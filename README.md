@@ -96,6 +96,15 @@ Build Instructions
 
 See the seL4 website for [build instructions][6].
 
+For reproducible builds, `kernel.elf` records the seL4 source and build
+directories as `/sel4` and `/sel4-build`. In GDB, map these paths to your
+seL4 checkout and the directory containing `kernel_all.c`.
+
+```gdb
+set substitute-path /sel4 /path/to/seL4
+set substitute-path /sel4-build /path/to/kernel/build
+```
+
 Status
 ------
 
