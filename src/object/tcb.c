@@ -989,6 +989,11 @@ exception_t decodeCopyRegisters(cap_t cap, word_t length, word_t *buffer)
     }
 
     setThreadState(NODE_STATE(ksCurThread), ThreadState_Restart);
+#ifdef ENABLE_SMP_SUPPORT
+    if (!remoteTCBStall(srcTCB)) {
+        return EXCEPTION_PREEMPTED;
+    }
+#endif
     return invokeTCB_CopyRegisters(
                TCB_PTR(cap_thread_cap_get_capTCBPtr(cap)), srcTCB,
                flags & BIT(CopyRegisters_suspendSource),
