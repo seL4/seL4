@@ -148,6 +148,11 @@ exception_t Arch_decodeIRQControlInvocation(word_t invLabel, word_t length,
 #endif
 #ifdef ENABLE_SMP_SUPPORT
     } else if (invLabel == ARMIRQIssueIRQHandlerTriggerCore) {
+        if (length < 5 || current_extra_caps.excaprefs[0] == NULL) {
+            current_syscall_error.type = seL4_TruncatedMessage;
+            return EXCEPTION_SYSCALL_ERROR;
+        }
+
         word_t irq_w = getSyscallArg(0, buffer);
         bool_t trigger = !!getSyscallArg(1, buffer);
         word_t index = getSyscallArg(2, buffer);
@@ -163,6 +168,7 @@ exception_t Arch_decodeIRQControlInvocation(word_t invLabel, word_t length,
 
         if (target >= CONFIG_MAX_NUM_NODES) {
             current_syscall_error.type = seL4_InvalidArgument;
+            current_syscall_error.invalidArgumentNumber = 4;
             userError("Target core %lu is invalid.", target);
             return EXCEPTION_SYSCALL_ERROR;
         }

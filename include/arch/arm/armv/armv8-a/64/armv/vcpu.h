@@ -149,7 +149,7 @@
 #ifdef CONFIG_AARCH64_USER_CACHE_ENABLE
 #define SCTLR_NATIVE_USER_CACHE_OPS (SCTLR_EL1_UCI | SCTLR_EL1_UCT)
 #else
-#define SCTLR_NATIVE_USER_CACHE_OPS
+#define SCTLR_NATIVE_USER_CACHE_OPS 0
 #endif
 
 /* Disable MMU, SP alignment check, and alignment check */
