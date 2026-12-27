@@ -1333,6 +1333,9 @@ static inline void finishVmexitSaving(void)
      * that we cache that can be modified by the guest during execution */
     vcpu->cached_cr0 = vmread(VMX_GUEST_CR0);
     vcpu->cr0 = vcpu->cached_cr0;
+    /* CR2 is not part of the VMCS: keep the guest's until its next entry,
+     * as another vCPU may run on this core in between. */
+    vcpu->cr2 = read_cr2();
 }
 
 exception_t handleVmexit(void)

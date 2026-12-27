@@ -320,6 +320,8 @@ struct vcpu {
      * additionally be modified by the guest depending on how the VCPU owner has configured
      * the cr0 shadow/mask */
     word_t cr0;
+    /* The guest's CR2, which the VMCS does not hold */
+    word_t cr2;
 
     /* These are the values for the shadow and mask that the VCPU owner has requested.
      * Like cr0, they actual values set may be slightly different but semantics will

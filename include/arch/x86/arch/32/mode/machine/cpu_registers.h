@@ -38,6 +38,11 @@ static inline unsigned long read_cr2(void)
     return val;
 }
 
+static inline void write_cr2(unsigned long val)
+{
+    asm volatile("movl %0, %%cr2" :: "r"(val), "m"(control_reg_order));
+}
+
 static inline unsigned long read_cr4(void)
 {
     unsigned long val;
