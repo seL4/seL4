@@ -41,6 +41,7 @@ static void NORETURN restore_vmx(tcb_t *cur_thread, vcpu_t *vcpu)
 #ifdef CONFIG_X86_64_VTX_64BIT_GUESTS
     vcpu_restore_guest_msrs(vcpu);
 #endif /* CONFIG_X86_64_VTX_64BIT_GUESTS */
+    write_cr2(vcpu->cr2);
 
     /* attempt to do a vmlaunch/vmresume */
     asm volatile(

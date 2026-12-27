@@ -36,6 +36,7 @@ static void NORETURN restore_vmx(tcb_t *cur_thread, vcpu_t *vcpu)
     /* Do not support breakpoints in VMs, so just disable all breakpoints */
     loadAllDisabledBreakpointState(cur_thread);
 #endif
+    write_cr2(vcpu->cr2);
     word_t *guest_regs_ptr = vcpu->gp_registers;
     if (vcpu->launched) {
         /* attempt to do a vmresume */
