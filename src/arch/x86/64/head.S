@@ -219,6 +219,24 @@ BEGIN_FUNC(syscall_enable)
 END_FUNC(syscall_enable)
 #endif /* CONFIG_SYSCALL */
 
+BEGIN_FUNC(nx_enable)
+    /* Set NXE (bit 11) in the extended feature MSR if the processor supports
+     * execute-disable. Without NXE, the XD bit of a page table entry is
+     * reserved, so a mapping with seL4_X86_ExecuteNever faults on any access
+     * rather than being executable. */
+    movl $0x80000001, %eax
+    xorl %ecx, %ecx
+    cpuid
+    andl $0x100000, %edx
+    jz   1f
+    movl $IA32_EFER_MSR, %ecx
+    rdmsr
+    orl $0x800, %eax
+    wrmsr
+1:
+    ret
+END_FUNC(nx_enable)
+
 BEGIN_FUNC(enable_x64_mode)
 #ifdef CONFIG_SUPPORT_PCID
     call pcid_check
@@ -263,6 +281,7 @@ BEGIN_FUNC(common_init)
 
     /* Initialize boot PML4 and switch to long mode. */
     call setup_pml4
+    call nx_enable
     call enable_x64_mode
     lgdt _gdt64_ptr
 

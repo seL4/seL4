@@ -38,6 +38,9 @@ description indicates whether it is SOURCE-COMPATIBLE, BINARY-COMPATIBLE, or BRE
 - x86: get the TSC frequency from CPUID leaves 0x15 and 0x16 when available, falling back to the existing
   MSR_PLATFORM_INFO and PIT methods otherwise. This fixes the TSC frequency being measured too high on
   recent Intel platforms with a broken PIT. The TSC frequency is now printed at boot for the user to check.
+- x64: add the `seL4_X86_ExecuteNever` VM attribute, which sets the XD bit in frame mappings of every size. The
+  kernel now enables IA32_EFER.NXE on every core when the processor supports execute-disable. Without the attribute,
+  mappings stay executable as before.
 
 ## MCS
 
